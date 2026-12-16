@@ -43,8 +43,8 @@ export function validateTrainingRequest(/** @type {any} */ value) {
 	const baseCheckpointPath = requirePath(value.baseCheckpointPath, 'Base checkpoint');
 	const outputDirectory = requirePath(value.outputDirectory, 'Output directory');
 
-	if (inside(baseCheckpointPath, outputDirectory) || inside(outputDirectory, baseCheckpointPath))
-		throw new Error('Base checkpoint and output directory must be disjoint.');
+	if (inside(baseCheckpointPath, outputDirectory))
+		throw new Error('Output directory cannot be the base checkpoint or inside it.');
 
 	if (
 		!Array.isArray(value.datasetPaths) ||

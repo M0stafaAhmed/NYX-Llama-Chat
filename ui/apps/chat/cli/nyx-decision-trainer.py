@@ -164,8 +164,8 @@ def main():
         raise RuntimeError("CUDA unavailable")
     base = args.model.resolve()
     destination = args.output.resolve()
-    if base == destination or base in destination.parents or destination in base.parents:
-        raise RuntimeError("Output and original model directories must be disjoint")
+    if base == destination or base in destination.parents:
+        raise RuntimeError("Output directory cannot be the base checkpoint or inside it")
     if torch.cuda.mem_get_info()[0] < 3000 * 1024**2:
         raise RuntimeError("Less than 3000 MiB free GPU memory before loading")
 

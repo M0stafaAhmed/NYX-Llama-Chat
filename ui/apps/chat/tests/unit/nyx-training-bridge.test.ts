@@ -38,7 +38,18 @@ describe('NYX training bridge', () => {
 		const value = request(root);
 
 		value.outputDirectory = join(value.baseCheckpointPath, 'candidate');
-		expect(() => validateTrainingRequest(value)).toThrow(/must be disjoint/);
+		expect(() => validateTrainingRequest(value)).toThrow(/cannot be the base checkpoint/);
+	});
+
+	it('allows a checkpoint parent as the timestamped output directory', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'nyx-training-'));
+
+		directories.push(root);
+		const value = request(root);
+
+		value.outputDirectory = join(root, 'checkpoints');
+		value.baseCheckpointPath = join(value.outputDirectory, 'inclusive-existing');
+		expect(validateTrainingRequest(value).outputDirectory).toBe(value.outputDirectory);
 	});
 
 	it('runs a trainer process and records live progress and its checkpoint', async () => {
