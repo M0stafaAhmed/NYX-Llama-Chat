@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ChatScreenActionScrollDown from './ChatScreenActionScrollDown.svelte';
+	import NyxCognitiveDiagnostics from './NyxCognitiveDiagnostics.svelte';
 	import ChatScreenDialogsAndAlerts from './ChatScreenDialogsAndAlerts.svelte';
 	import ChatScreenGreeting from './ChatScreenGreeting.svelte';
 	import ChatScreenMobileHeader from './ChatScreenMobileHeader.svelte';
@@ -373,6 +374,10 @@
 					<ChatScreenActionScrollDown onclick={() => stick.scrollToBottom('smooth')} />
 				{/if}
 			</div>
+
+			{#if !uiStore.isComposerExpanded && !hasPropsError}
+				<NyxCognitiveDiagnostics />
+			{/if}
 
 			<ChatScreenForm
 				bind:this={chatScreenForm}
