@@ -38,6 +38,9 @@ export const NYX_MODEL_KNOWLEDGE_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.nyxMode
 /** Browser-local NYX cognitive engine configuration. */
 export const NYX_COGNITIVE_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.nyxCognitive`;
 
+/** Browser-local NYX training laboratory configuration and imported job evidence. */
+export const NYX_TRAINING_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.nyxTraining`;
+
 /** Recently used model ids, most recent first, backend-qualified. */
 export const RECENT_MODELS_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.recentModels`;
 

@@ -42,6 +42,12 @@ export {
 	NyxTieBreak
 } from './nyx-cognitive.enums';
 
+export {
+	NyxDatasetFormat,
+	NyxTrainingJobStatus,
+	NyxTrainingResourceStatus
+} from './nyx-training.enums';
+
 export { ReasoningEffort } from './reasoning-effort.enums';
 
 export {

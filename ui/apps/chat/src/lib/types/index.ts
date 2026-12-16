@@ -163,6 +163,12 @@ export type {
 	NyxDecisionCheckpoint,
 	NyxRoutingConfig
 } from './nyx-cognitive';
+export type {
+	NyxTrainingConfig,
+	NyxTrainingDataset,
+	NyxTrainingHyperparameters,
+	NyxTrainingJob
+} from './nyx-training';
 
 // Common types
 export type {

@@ -3,6 +3,7 @@
 	import NyxCognitiveManager from './NyxCognitiveManager.svelte';
 	import NyxModelKnowledgeManager from './NyxModelKnowledgeManager.svelte';
 	import NyxProfileManager from './NyxProfileManager.svelte';
+	import NyxTrainingManager from './NyxTrainingManager.svelte';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import * as Dialog from '@ggml-org/llama-ui/ui/dialog';
 	import {
@@ -21,6 +22,7 @@
 		chatStore,
 		nyxCognitiveStore,
 		nyxModelKnowledgeStore,
+		nyxTrainingStore,
 		nyxWorkstationStore
 	} from '#lib/stores/index.ts';
 	import { onMount } from 'svelte';
@@ -87,6 +89,7 @@
 		nyxWorkstationStore.initialize();
 		nyxModelKnowledgeStore.initialize();
 		nyxCognitiveStore.initialize();
+		nyxTrainingStore.initialize();
 	});
 
 	async function applyProfile(): Promise<void> {
@@ -119,7 +122,7 @@
 			<p class="font-semibold">NYX Workstation</p>
 
 			<span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400"
-				>Phase 3</span
+				>Phase 4</span
 			>
 		</div>
 
@@ -185,7 +188,7 @@
 
 			<div class="mt-auto rounded-xl border border-white/10 bg-white/5 p-3">
 				<div class="flex items-center gap-2 text-xs font-medium text-emerald-300">
-					<CheckCircle2 class="size-icon-sm" /> Phases 1-3 active
+					<CheckCircle2 class="size-icon-sm" /> Phases 1-4 active
 				</div>
 
 				<p class="mt-2 text-xs text-neutral-500">
@@ -271,6 +274,8 @@
 					</div>
 
 					<NyxCognitiveDiagnostics />
+				{:else if activeSection === 'training'}
+					<NyxTrainingManager />
 				{:else if activeSection === 'evaluation'}
 					<div class="mb-5 rounded-xl border border-border bg-muted/30 p-4">
 						<p class="font-medium">Phase 1 evidence viewer</p>
