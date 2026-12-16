@@ -1,5 +1,6 @@
 <script lang="ts">
 	import NyxCognitiveDiagnostics from './NyxCognitiveDiagnostics.svelte';
+	import NyxModelKnowledgeManager from './NyxModelKnowledgeManager.svelte';
 	import NyxProfileManager from './NyxProfileManager.svelte';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
 	import * as Dialog from '@ggml-org/llama-ui/ui/dialog';
@@ -15,7 +16,7 @@
 		Settings2,
 		Sparkles
 	} from '@lucide/svelte';
-	import { chatStore, nyxWorkstationStore } from '#lib/stores/index.ts';
+	import { chatStore, nyxModelKnowledgeStore, nyxWorkstationStore } from '#lib/stores/index.ts';
 	import { onMount } from 'svelte';
 
 	type Section = 'foundation' | 'models' | 'cognition' | 'training' | 'evaluation' | 'runtime';
@@ -76,7 +77,10 @@
 	let open = $state(false);
 	let selectedPhase = $derived(phases.find((phase) => phase.id === activeSection) ?? phases[0]);
 
-	onMount(() => nyxWorkstationStore.initialize());
+	onMount(() => {
+		nyxWorkstationStore.initialize();
+		nyxModelKnowledgeStore.initialize();
+	});
 
 	async function applyProfile(): Promise<void> {
 		const profile = nyxWorkstationStore.activeProfile;
@@ -108,7 +112,7 @@
 			<p class="font-semibold">NYX Workstation</p>
 
 			<span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400"
-				>Phase 1</span
+				>Phase 2</span
 			>
 		</div>
 
@@ -174,7 +178,7 @@
 
 			<div class="mt-auto rounded-xl border border-white/10 bg-white/5 p-3">
 				<div class="flex items-center gap-2 text-xs font-medium text-emerald-300">
-					<CheckCircle2 class="size-icon-sm" /> Foundation active
+					<CheckCircle2 class="size-icon-sm" /> Phases 1-2 active
 				</div>
 
 				<p class="mt-2 text-xs text-neutral-500">
@@ -219,6 +223,34 @@
 					</div>
 
 					<NyxProfileManager onApply={applyProfile} />
+				{:else if activeSection === 'models'}
+					<div class="mb-5 grid gap-3 sm:grid-cols-3">
+						<div class="rounded-xl border border-border bg-muted/30 p-4">
+							<p class="text-xs text-muted-foreground">Checkpoints</p>
+
+							<p class="mt-1 font-semibold">
+								{nyxModelKnowledgeStore.config.checkpoints.length} registered
+							</p>
+						</div>
+
+						<div class="rounded-xl border border-border bg-muted/30 p-4">
+							<p class="text-xs text-muted-foreground">Active selection</p>
+
+							<p class="mt-1 truncate font-semibold">
+								{nyxModelKnowledgeStore.activeCheckpoint?.name ?? 'None'}
+							</p>
+						</div>
+
+						<div class="rounded-xl border border-border bg-muted/30 p-4">
+							<p class="text-xs text-muted-foreground">Knowledge sources</p>
+
+							<p class="mt-1 font-semibold">
+								{nyxModelKnowledgeStore.config.knowledgeSources.length} registered
+							</p>
+						</div>
+					</div>
+
+					<NyxModelKnowledgeManager />
 				{:else if activeSection === 'evaluation'}
 					<div class="mb-5 rounded-xl border border-border bg-muted/30 p-4">
 						<p class="font-medium">Phase 1 evidence viewer</p>

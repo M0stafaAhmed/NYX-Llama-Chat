@@ -32,6 +32,9 @@ export const MODEL_GROUP_OPEN_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.modelGroup
 /** Browser-local NYX workstation profiles and active selection. */
 export const NYX_WORKSTATION_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.nyxWorkstation`;
 
+/** Browser-local NYX checkpoint and knowledge-source catalog. */
+export const NYX_MODEL_KNOWLEDGE_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.nyxModelKnowledge`;
+
 /** Recently used model ids, most recent first, backend-qualified. */
 export const RECENT_MODELS_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.recentModels`;
 

@@ -149,6 +149,14 @@ export type {
 	NyxOperatingProfileSource,
 	NyxWorkstationConfig
 } from './nyx-workstation';
+export type {
+	NyxCheckpoint,
+	NyxCheckpointMetrics,
+	NyxKnowledgeSource,
+	NyxKnowledgeSourceKind,
+	NyxModelKnowledgeConfig,
+	NyxResourceStatus
+} from './nyx-model-knowledge';
 
 // Common types
 export type {
