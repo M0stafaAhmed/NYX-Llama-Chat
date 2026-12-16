@@ -29,6 +29,9 @@ export const FAVORITE_MODELS_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.favoriteMod
 /** Open state the user set for a model list section or one of its families, by id. */
 export const MODEL_GROUP_OPEN_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.modelGroupOpen`;
 
+/** Browser-local NYX workstation profiles and active selection. */
+export const NYX_WORKSTATION_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.nyxWorkstation`;
+
 /** Recently used model ids, most recent first, backend-qualified. */
 export const RECENT_MODELS_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.recentModels`;
 

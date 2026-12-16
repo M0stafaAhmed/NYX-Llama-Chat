@@ -144,6 +144,12 @@ export type {
 	SettingsSection
 } from './settings';
 
+export type {
+	NyxOperatingProfile,
+	NyxOperatingProfileSource,
+	NyxWorkstationConfig
+} from './nyx-workstation';
+
 // Common types
 export type {
 	KeyValuePair,

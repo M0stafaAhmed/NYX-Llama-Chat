@@ -1,9 +1,9 @@
 <script lang="ts">
 	import ChatScreenActionScrollDown from './ChatScreenActionScrollDown.svelte';
-	import NyxCognitiveDiagnostics from './NyxCognitiveDiagnostics.svelte';
 	import ChatScreenDialogsAndAlerts from './ChatScreenDialogsAndAlerts.svelte';
 	import ChatScreenGreeting from './ChatScreenGreeting.svelte';
 	import ChatScreenMobileHeader from './ChatScreenMobileHeader.svelte';
+	import NyxWorkstation from './NyxWorkstation.svelte';
 	import {
 		ChatFormContextGauge,
 		ChatMessages,
@@ -376,7 +376,7 @@
 			</div>
 
 			{#if !uiStore.isComposerExpanded && !hasPropsError}
-				<NyxCognitiveDiagnostics />
+				<NyxWorkstation />
 			{/if}
 
 			<ChatScreenForm
