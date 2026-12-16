@@ -49,3 +49,24 @@ export interface NyxTrainingConfig {
 	jobs: NyxTrainingJob[];
 	schema: 'nyx.training.v1';
 }
+
+export interface NyxTrainingRuntimeState {
+	checkpoint: string | null;
+	elapsedSeconds: number;
+	error: string | null;
+	finishedAt: string | null;
+	jobId: string | null;
+	logs: Array<{ at: string; line: string; source: 'stderr' | 'stdout' }>;
+	metrics: Record<string, unknown>;
+	processId: number | null;
+	progress: {
+		epoch: number;
+		epochs: number;
+		loss: number | null;
+		step: number;
+		steps: number;
+	};
+	startedAt: string | null;
+	status: 'cancelled' | 'cancelling' | 'completed' | 'failed' | 'idle' | 'running';
+	telemetry: Record<string, number>;
+}

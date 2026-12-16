@@ -167,7 +167,8 @@ export type {
 	NyxTrainingConfig,
 	NyxTrainingDataset,
 	NyxTrainingHyperparameters,
-	NyxTrainingJob
+	NyxTrainingJob,
+	NyxTrainingRuntimeState
 } from './nyx-training';
 
 // Common types

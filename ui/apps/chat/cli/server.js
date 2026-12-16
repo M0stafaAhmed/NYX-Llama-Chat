@@ -9,8 +9,9 @@
  * to any other page.
  */
 
+import { createNyxTrainingManager } from './nyx-training.js';
 import { spawn } from 'node:child_process';
-import { createReadStream, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { cp, readdir, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { extname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
@@ -66,8 +67,9 @@ const MIME_TYPES = {
 	'.woff': 'font/woff',
 	'.woff2': 'font/woff2'
 };
-const SERVE_OPTIONS = ['host', 'open', 'port'];
+const SERVE_OPTIONS = ['host', 'nyx-python', 'nyx-trainer', 'open', 'port'];
 const BUILD_OPTIONS = ['force', 'out'];
+const NYX_TRAINING_PATH = '/nyx/api/training';
 
 export const USAGE = `Usage: llama-chat [options]
        llama-chat build [--out <dir>] [--force]
@@ -85,6 +87,8 @@ Options:
   --host <addr>    address to listen on, 0.0.0.0 for the LAN (default: ${DEFAULTS.host})
   --open           open the browser once it listens (default)
   --no-open        do not open the browser
+  --nyx-python <path>  Python executable for the NYX decision trainer
+  --nyx-trainer <path> NYX decision trainer script
   -v, --version    print the version
   -h, --help       print this help
 
@@ -107,7 +111,7 @@ export function packageVersion() {
  * Reads the command line. No verb serves the app, `start` means the same, and `build` writes it
  * to a folder.
  * @param {string[]} argv the arguments after the command
- * @returns {{ command: 'build' | 'serve', force: boolean, help: boolean, host: string, open: boolean, out: string, port: number, server: string, version: boolean }}
+ * @returns {{ command: 'build' | 'serve', force: boolean, help: boolean, host: string, nyxPython: string, nyxTrainer: string, open: boolean, out: string, port: number, server: string, version: boolean }}
  */
 export function parseCliArgs(argv) {
 	const { positionals, values } = parseArgs({
@@ -118,6 +122,8 @@ export function parseCliArgs(argv) {
 			force: { type: 'boolean' },
 			help: { short: 'h', type: 'boolean' },
 			host: { type: 'string' },
+			'nyx-python': { type: 'string' },
+			'nyx-trainer': { type: 'string' },
 			open: { type: 'boolean' },
 			out: { type: 'string' },
 			port: { type: 'string' },
@@ -172,12 +178,51 @@ export function parseCliArgs(argv) {
 		force: values.force ?? false,
 		help: values.help ?? false,
 		host: values.host ?? DEFAULTS.host,
+		nyxPython: values['nyx-python'] ?? '',
+		nyxTrainer: values['nyx-trainer'] ?? '',
 		open: values.open ?? true,
 		out: values.out ?? DEFAULTS.out,
 		port,
 		server,
 		version: values.version ?? false
 	};
+}
+
+async function readJson(/** @type {http.IncomingMessage} */ req, maximum = 64 * 1024) {
+	const chunks = [];
+
+	let size = 0;
+
+	for await (const chunk of req) {
+		size += chunk.length;
+
+		if (size > maximum) throw new Error('Request body is too large.');
+
+		chunks.push(chunk);
+	}
+
+	return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+function sendJson(
+	/** @type {http.ServerResponse} */ res,
+	/** @type {number} */ status,
+	/** @type {unknown} */ value
+) {
+	const body = `${JSON.stringify(value)}\n`;
+
+	res.writeHead(status, {
+		'Cache-Control': CACHE_REVALIDATE,
+		'Content-Length': Buffer.byteLength(body),
+		'Content-Type': MIME_TYPES['.json']
+	});
+	res.end(body);
+}
+
+function isLoopback(/** @type {http.IncomingMessage} */ req) {
+	const address = req.socket.remoteAddress ?? '';
+
+	return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
 }
 
 /**
@@ -275,13 +320,45 @@ function defaultServer(req) {
 /**
  * The HTTP server: the files of `dist`, read-only. It answers config.json itself, so the app
  * talks to `server`, or by default to llama-server's default port, instead of this address.
- * @param {{ distDir?: string, server?: string }} [options]
+ * @param {{ distDir?: string, server?: string, trainingManager?: ReturnType<typeof createNyxTrainingManager> | null }} [options]
  */
-export function createChatServer({ distDir = DIST_DIR, server = '' } = {}) {
+export function createChatServer({ distDir = DIST_DIR, server = '', trainingManager = null } = {}) {
 	const root = normalize(distDir);
 
 	return http.createServer(async (req, res) => {
 		const { pathname } = new URL(req.url ?? '/', 'http://localhost');
+
+		if (pathname === `${NYX_TRAINING_PATH}/status` && req.method === 'GET') {
+			if (!trainingManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
+
+			sendJson(res, 200, trainingManager.status());
+
+			return;
+		}
+
+		if (pathname === `${NYX_TRAINING_PATH}/start` && req.method === 'POST') {
+			if (!trainingManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
+
+			try {
+				sendJson(res, 202, trainingManager.start(await readJson(req)));
+			} catch (error) {
+				sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+			}
+
+			return;
+		}
+
+		if (pathname === `${NYX_TRAINING_PATH}/cancel` && req.method === 'POST') {
+			if (!trainingManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
+
+			try {
+				sendJson(res, 202, trainingManager.cancel());
+			} catch (error) {
+				sendJson(res, 409, { error: error instanceof Error ? error.message : String(error) });
+			}
+
+			return;
+		}
 
 		if (req.method !== 'GET' && req.method !== 'HEAD') {
 			res.setHeader('Allow', 'GET, HEAD');
@@ -422,7 +499,18 @@ export async function main(argv) {
 		return;
 	}
 
-	const server = createChatServer({ server: options.server });
+	const bundledTrainer = join(PACKAGE_ROOT, 'cli', 'nyx-decision-trainer.py');
+	const windowsPython = String.raw`D:\NYX\decision\.venv\Scripts\python.exe`;
+	const python =
+		options.nyxPython ||
+		(process.platform === 'win32' && existsSync(windowsPython)
+			? windowsPython
+			: process.platform === 'win32'
+				? 'python'
+				: 'python3');
+	const trainer = options.nyxTrainer ? resolve(options.nyxTrainer) : bundledTrainer;
+	const trainingManager = createNyxTrainingManager({ python, trainer });
+	const server = createChatServer({ server: options.server, trainingManager });
 
 	return new Promise((resolve) => {
 		server.on('error', (error) => {

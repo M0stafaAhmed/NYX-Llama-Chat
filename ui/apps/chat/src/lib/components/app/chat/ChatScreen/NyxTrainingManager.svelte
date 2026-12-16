@@ -7,7 +7,9 @@
 		FileDown,
 		FileJson,
 		FlaskConical,
+		Play,
 		Plus,
+		Square,
 		Trash2
 	} from '@lucide/svelte';
 	import { NYX_MANIFEST_FILE_MAX_BYTES } from '#lib/constants/index.ts';
@@ -16,11 +18,17 @@
 		NyxTrainingJobStatus,
 		NyxTrainingResourceStatus
 	} from '#lib/enums/index.ts';
+	import {
+		cancelNyxTraining,
+		getNyxTrainingStatus,
+		startNyxTraining
+	} from '#lib/services/nyx-training.service.ts';
 	import { nyxCognitiveStore, nyxTrainingStore } from '#lib/stores/index.ts';
 	import type {
 		NyxTrainingDataset,
 		NyxTrainingHyperparameters,
-		NyxTrainingJob
+		NyxTrainingJob,
+		NyxTrainingRuntimeState
 	} from '#lib/types/index.ts';
 	import {
 		createDefaultNyxTrainingHyperparameters,
@@ -28,9 +36,10 @@
 		parseNyxTrainingConfig,
 		parseNyxTrainingHyperparameters
 	} from '#lib/utils/nyx-training.ts';
+	import { onMount } from 'svelte';
 
 	let baseCheckpointId = $state('');
-	let datasetFormat = $state<NyxDatasetFormat>(NyxDatasetFormat.JSONL);
+	let datasetFormat = $state<NyxDatasetFormat>(NyxDatasetFormat.DIRECTORY);
 	let datasetName = $state('');
 	let datasetPath = $state('');
 	let datasetRecordCount = $state<number | undefined>(undefined);
@@ -43,6 +52,8 @@
 	let notice = $state('');
 	let outputPath = $state('');
 	let selectedDatasetIds = $state<string[]>([]);
+	let runtime = $state<NyxTrainingRuntimeState | null>(null);
+	let runtimeBusy = $state(false);
 
 	function showError(cause: unknown, fallback: string): void {
 		error = cause instanceof Error ? cause.message : fallback;
@@ -50,42 +61,38 @@
 	}
 
 	function addDataset(): void {
-    try {
-        const timestamp = new Date().toISOString();
+		try {
+			const timestamp = new Date().toISOString();
+			const parsedRecordCount = datasetRecordCount == null ? null : Number(datasetRecordCount);
+			const dataset: NyxTrainingDataset = {
+				createdAt: timestamp,
+				description: '',
+				format: datasetFormat,
+				id: crypto.randomUUID(),
+				name: datasetName.trim(),
+				path: datasetPath.trim(),
+				recordCount: parsedRecordCount,
+				status: NyxTrainingResourceStatus.CONFIGURED,
+				updatedAt: timestamp
+			};
 
-        const parsedRecordCount =
-            datasetRecordCount == null
-                ? null
-                : Number(datasetRecordCount);
+			nyxTrainingStore.addDataset(dataset);
 
-        const dataset: NyxTrainingDataset = {
-            createdAt: timestamp,
-            description: '',
-            format: datasetFormat,
-            id: crypto.randomUUID(),
-            name: datasetName.trim(),
-            path: datasetPath.trim(),
-            recordCount: parsedRecordCount,
-            status: NyxTrainingResourceStatus.CONFIGURED,
-            updatedAt: timestamp
-        };
+			datasetName = '';
+			datasetPath = '';
+			datasetRecordCount = undefined;
 
-        nyxTrainingStore.addDataset(dataset);
-
-        datasetName = '';
-        datasetPath = '';
-        datasetRecordCount = undefined;
-
-        notice = `Registered ${dataset.name}.`;
-        error = '';
-    } catch (cause) {
-        console.error('Dataset registration failed:', cause);
-        showError(cause, 'Unable to register training dataset.');
-    }
-}
-	function addJob(): void {
+			notice = `Registered ${dataset.name}.`;
+			error = '';
+		} catch (cause) {
+			console.error('Dataset registration failed:', cause);
+			showError(cause, 'Unable to register training dataset.');
+		}
+	}
+	function createJob(): NyxTrainingJob {
 		const timestamp = new Date().toISOString();
-		const job: NyxTrainingJob = {
+
+		return {
 			baseCheckpointId: baseCheckpointId || null,
 			createdAt: timestamp,
 			datasetIds: [...selectedDatasetIds],
@@ -100,20 +107,147 @@
 			status: NyxTrainingJobStatus.DRAFT,
 			updatedAt: timestamp
 		};
+	}
+
+	function resetJobForm(): void {
+		jobName = '';
+		baseCheckpointId = '';
+		outputPath = '';
+		selectedDatasetIds = [];
+		hyperparameters = createDefaultNyxTrainingHyperparameters();
+	}
+
+	function addJob(): void {
+		const job = createJob();
 
 		try {
 			nyxTrainingStore.addJob(job);
-			jobName = '';
-			baseCheckpointId = '';
-			outputPath = '';
-			selectedDatasetIds = [];
-			hyperparameters = createDefaultNyxTrainingHyperparameters();
+			resetJobForm();
 			notice = `Saved ${job.name} as a draft.`;
 			error = '';
 		} catch (cause) {
 			showError(cause, 'Unable to save training job.');
 		}
 	}
+
+	function applyRuntime(value: NyxTrainingRuntimeState): void {
+		runtime = value;
+
+		if (!value.jobId) return;
+
+		const status =
+			value.status === 'running' || value.status === 'cancelling'
+				? NyxTrainingJobStatus.RUNNING
+				: value.status === 'completed'
+					? NyxTrainingJobStatus.COMPLETED
+					: value.status === 'failed'
+						? NyxTrainingJobStatus.FAILED
+						: value.status === 'cancelled'
+							? NyxTrainingJobStatus.CANCELLED
+							: null;
+
+		if (!status) return;
+
+		const checkpointName = value.checkpoint?.split(/[\\/]/).filter(Boolean).at(-1) ?? null;
+		const metrics: Record<string, number> = { elapsedSeconds: value.elapsedSeconds };
+
+		if (typeof value.progress.loss === 'number') metrics.loss = value.progress.loss;
+
+		metrics.step = value.progress.step;
+
+		nyxTrainingStore.updateJob(value.jobId, {
+			finishedAt: value.finishedAt,
+			metrics,
+			outputCheckpointId: checkpointName,
+			outputPath:
+				value.checkpoint ??
+				nyxTrainingStore.config.jobs.find(({ id }) => id === value.jobId)?.outputPath ??
+				'',
+			startedAt: value.startedAt,
+			status,
+			updatedAt: new Date().toISOString()
+		});
+	}
+
+	async function startTraining(): Promise<void> {
+		const job = createJob();
+		const checkpoint = nyxCognitiveStore.config.checkpoints.find(
+			({ id }) => id === job.baseCheckpointId
+		);
+		const datasets = selectedDatasetIds.map((id) =>
+			nyxTrainingStore.config.datasets.find((dataset) => dataset.id === id)
+		);
+
+		try {
+			if (!checkpoint) throw new Error('Select a base decision checkpoint.');
+
+			if (!job.outputPath) throw new Error('Choose an output checkpoint directory.');
+
+			if (datasets.some((dataset) => !dataset))
+				throw new Error('A selected dataset no longer exists.');
+			if (datasets.some((dataset) => dataset?.format !== NyxDatasetFormat.DIRECTORY))
+				throw new Error('The current decision trainer requires dataset bundle directories.');
+
+			nyxTrainingStore.addJob(job);
+			runtimeBusy = true;
+			applyRuntime(
+				await startNyxTraining({
+					baseCheckpointPath: checkpoint.path,
+					datasetPaths: datasets.map((dataset) => dataset!.path),
+					hyperparameters: job.hyperparameters,
+					jobId: job.id,
+					outputDirectory: job.outputPath
+				})
+			);
+			resetJobForm();
+			notice = `Started ${job.name}.`;
+			error = '';
+		} catch (cause) {
+			if (nyxTrainingStore.config.jobs.some(({ id }) => id === job.id))
+				nyxTrainingStore.updateJob(job.id, {
+					finishedAt: new Date().toISOString(),
+					status: NyxTrainingJobStatus.FAILED,
+					updatedAt: new Date().toISOString()
+				});
+
+			showError(cause, 'Unable to start training.');
+		} finally {
+			runtimeBusy = false;
+		}
+	}
+
+	async function cancelTraining(): Promise<void> {
+		try {
+			runtimeBusy = true;
+			applyRuntime(await cancelNyxTraining());
+		} catch (cause) {
+			showError(cause, 'Unable to cancel training.');
+		} finally {
+			runtimeBusy = false;
+		}
+	}
+
+	onMount(() => {
+		let stopped = false;
+
+		const poll = async () => {
+			try {
+				const value = await getNyxTrainingStatus();
+
+				if (!stopped) applyRuntime(value);
+			} catch {
+				// The static build can run without the local NYX process bridge.
+			}
+		};
+
+		void poll();
+		const interval = window.setInterval(poll, 1000);
+
+		return () => {
+			stopped = true;
+			window.clearInterval(interval);
+		};
+	});
 
 	function downloadConfiguration(): void {
 		const content = JSON.stringify($state.snapshot(nyxTrainingStore.config), null, 2);
@@ -190,7 +324,7 @@
 						.filter(({ status }) => status === NyxTrainingJobStatus.DRAFT)
 						.length.toString() }, { label: 'Completed jobs', value: nyxTrainingStore.config.jobs
 					.filter(({ status }) => status === NyxTrainingJobStatus.COMPLETED)
-					.length.toString() }, { label: 'Trainer', value: 'Not connected' }] as metric (metric.label)}
+					.length.toString() }, { label: 'Trainer', value: runtime?.status ?? 'Unavailable' }] as metric (metric.label)}
 			<div class="rounded-xl border border-border bg-muted/30 p-4">
 				<p class="text-xs text-muted-foreground">{metric.label}</p>
 
@@ -199,14 +333,13 @@
 		{/each}
 	</div>
 
-	<div class="rounded-xl border border-amber-500/25 bg-amber-500/8 p-4 text-sm">
-		<p class="font-medium text-amber-300">Dataset intake and job design are active</p>
+	<div class="rounded-xl border border-violet-500/25 bg-violet-500/8 p-4 text-sm">
+		<p class="font-medium text-violet-300">Local decision-model trainer</p>
 
 		<p class="mt-1 text-muted-foreground">
-			The repository has evaluation tooling but no supervised training API. This laboratory records
-			datasets, hyperparameters and imported job evidence without pretending a browser-local draft
-			is running. Dataset bytes stay outside localStorage and must be available to the future
-			trainer by the registered path.
+			Start Training runs the supervised trainer through this local server. Dataset bundle directories
+			must contain reviewed.jsonl, methods.json, split.json and review-log.json. The trainer creates a
+			new timestamped checkpoint and never writes into the selected base checkpoint.
 		</p>
 	</div>
 
@@ -219,7 +352,7 @@
 					</h3>
 
 					<p class="mt-1 text-xs text-muted-foreground">
-						Register the uploaded dataset path and evidence available to the trainer.
+						Register one or more existing decision-training bundle directories.
 					</p>
 				</div>
 
@@ -231,7 +364,7 @@
 			<div class="mt-4 grid gap-2 sm:grid-cols-2">
 				<Input bind:value={datasetName} placeholder="Dataset name" />
 
-				<Input bind:value={datasetPath} placeholder="Local dataset path" />
+				<Input bind:value={datasetPath} placeholder="Dataset bundle directory" />
 
 				<select
 					bind:value={datasetFormat}
@@ -391,9 +524,10 @@
 				</label>
 
 				<label class="text-xs font-medium text-muted-foreground">
-					Validation split
+					Validation split (bundle-defined)
 					<Input
 						class="mt-1"
+						disabled
 						max="0.5"
 						min="0"
 						oninput={(event) =>
@@ -445,7 +579,7 @@
 			</div>
 
 			<label class="mt-3 block text-xs font-medium text-muted-foreground">
-				Output checkpoint path
+				Output checkpoint directory
 				<Input
 					bind:value={outputPath}
 					class="mt-1"
@@ -457,9 +591,75 @@
 				{selectedDatasetIds.length} dataset(s) selected from the registry.
 			</p>
 
-			<Button class="mt-3" onclick={addJob} size="sm">
-				<Plus class="size-icon-sm" /> Save draft
-			</Button>
+			<div class="mt-3 flex flex-wrap gap-2">
+				<Button onclick={addJob} size="sm" variant="outline">
+					<Plus class="size-icon-sm" /> Save draft
+				</Button>
+
+				<Button
+					disabled={runtimeBusy || runtime?.status === 'running'}
+					onclick={startTraining}
+					size="sm"
+				>
+					<Play class="size-icon-sm" /> Start training
+				</Button>
+
+				{#if runtime?.status === 'running' || runtime?.status === 'cancelling'}
+					<Button disabled={runtimeBusy} onclick={cancelTraining} size="sm" variant="destructive">
+						<Square class="size-icon-sm" /> Stop
+					</Button>
+				{/if}
+			</div>
+
+			{#if runtime}
+				<div class="mt-4 rounded-lg border border-border bg-black/20 p-3 text-xs">
+					<div class="grid gap-2 sm:grid-cols-4">
+						<p><span class="text-muted-foreground">State</span><br />{runtime.status}</p>
+
+						<p>
+							<span class="text-muted-foreground">Epoch</span><br />{runtime.progress
+								.epoch}/{runtime.progress.epochs}
+						</p>
+
+						<p>
+							<span class="text-muted-foreground">Step</span><br />{runtime.progress.step}/{runtime
+								.progress.steps || '?'}
+						</p>
+
+						<p>
+							<span class="text-muted-foreground">Loss</span><br />{runtime.progress.loss?.toFixed(
+								6
+							) ?? '-'}
+						</p>
+
+						<p>
+							<span class="text-muted-foreground">Elapsed</span><br
+							/>{runtime.elapsedSeconds.toFixed(1)} s
+						</p>
+
+						<p>
+							<span class="text-muted-foreground">VRAM free</span><br />{typeof runtime.telemetry
+								.vramFreeMiB === 'number'
+								? `${runtime.telemetry.vramFreeMiB.toFixed(0)} MiB`
+								: '-'}
+						</p>
+
+						<p class="sm:col-span-2">
+							<span class="text-muted-foreground">Checkpoint</span><br /><span class="break-all"
+								>{runtime.checkpoint ?? '-'}</span
+							>
+						</p>
+					</div>
+
+					{#if runtime.error}<p class="mt-2 text-red-300">{runtime.error}</p>{/if}
+
+					<pre
+						class="mt-3 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-black/40 p-2">{runtime.logs
+							.slice(-80)
+							.map(({ line }) => line)
+							.join('\n') || 'Waiting for trainer output...'}</pre>
+				</div>
+			{/if}
 		</section>
 	</div>
 

@@ -95,6 +95,15 @@ class NyxTrainingStore {
 		this.persist();
 	}
 
+	updateJob(id: string, value: Partial<NyxTrainingJob>): void {
+		const index = this.config.jobs.findIndex((job) => job.id === id);
+
+		if (index < 0) return;
+
+		this.config.jobs[index] = parseNyxTrainingJob({ ...this.config.jobs[index], ...value });
+		this.persist();
+	}
+
 	private persist(): void {
 		if (!browser) return;
 

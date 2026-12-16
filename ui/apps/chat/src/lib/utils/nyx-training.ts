@@ -91,7 +91,7 @@ export function createDefaultNyxTrainingHyperparameters(): NyxTrainingHyperparam
 		learningRate: 0.00002,
 		maxSteps: 0,
 		seed: 42,
-		validationSplit: 0.1,
+		validationSplit: 0,
 		warmupRatio: 0.03,
 		weightDecay: 0.01
 	};
