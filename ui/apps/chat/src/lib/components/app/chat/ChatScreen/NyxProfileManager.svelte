@@ -24,7 +24,7 @@
 
 	let { onApply }: Props = $props();
 
-	let draft = $state<NyxOperatingProfile>(structuredClone(nyxWorkstationStore.activeProfile));
+	let draft = $state<NyxOperatingProfile>($state.snapshot(nyxWorkstationStore.activeProfile));
 	let error = $state('');
 	let notice = $state('');
 	let promptInput = $state<HTMLInputElement>();
@@ -37,7 +37,7 @@
 	$effect(() => {
 		const activeProfile = nyxWorkstationStore.activeProfile;
 
-		draft = structuredClone(activeProfile);
+		draft = $state.snapshot(activeProfile);
 		error = '';
 		notice = '';
 	});
@@ -87,7 +87,7 @@
 		const timestamp = new Date().toISOString();
 
 		createProfile({
-			...structuredClone(draft),
+			...$state.snapshot(draft),
 			createdAt: timestamp,
 			id: crypto.randomUUID(),
 			name: `${draft.name} copy`.slice(0, NYX_PROFILE_NAME_MAX_CHARS),
