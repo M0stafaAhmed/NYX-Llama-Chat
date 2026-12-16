@@ -21,6 +21,7 @@
 	import {
 		chatStore,
 		nyxCognitiveStore,
+		nyxInterfaceStore,
 		nyxModelKnowledgeStore,
 		nyxTrainingStore,
 		nyxWorkstationStore
@@ -112,6 +113,8 @@
 	}
 </script>
 
+<!-- Entry point of the native interface only; the NYX interface has its own application shell -->
+{#if nyxInterfaceStore.mode === 'native'}
 <div
 	class="pointer-events-auto mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-violet-500/25 bg-gradient-to-r from-violet-500/10 via-background to-background px-4 py-3 shadow-sm"
 >
@@ -134,13 +137,14 @@
 	</div>
 
 	<div class="flex shrink-0 gap-2">
-		<Button onclick={applyProfile} size="sm" variant="outline">Apply</Button>
+		<Button onclick={() => nyxInterfaceStore.activate()} size="sm" variant="outline">Apply</Button>
 
 		<Button onclick={() => (open = true)} size="sm">
 			Open <ChevronRight class="size-icon-sm" />
 		</Button>
 	</div>
 </div>
+{/if}
 
 <Dialog.Root bind:open>
 	<Dialog.Content

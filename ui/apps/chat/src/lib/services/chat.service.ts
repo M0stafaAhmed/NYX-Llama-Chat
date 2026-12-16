@@ -5,7 +5,7 @@
  * parsing, streaming callbacks, resume/probe logic and pre-encode KV-cache
  * warming. No reactive state; consumed by chatStore and its managers.
  */
-
+import { serverUrl } from '../utils/server-config';
 import { dropIncompleteToolCalls } from '../utils/incomplete-tool-calls';
 import {
 	API_CHAT,
@@ -103,7 +103,7 @@ export class ChatService {
 	static async areAllSlotsIdle(model?: string | null, signal?: AbortSignal): Promise<boolean> {
 		try {
 			const url = model ? `${API_SLOTS.LIST}?model=${encodeURIComponent(model)}` : API_SLOTS.LIST;
-			const res = await fetch(url, { signal });
+			const res = await fetch(serverUrl(url), { signal });
 
 			if (!res.ok) return true;
 
@@ -118,13 +118,16 @@ export class ChatService {
 	/**
 	 * Cancels the server-side replay buffer for a conversation, freeing its slot.
 	 */
-	static async cancelServerStream(conversationId: string, model?: string | null): Promise<void> {
+	static async cancelServerStream(
+		conversationId: string,
+		model?: string | null
+	): Promise<void> {
 		if (!conversationId) return;
-
+	
 		try {
 			const id = streamIdentity(conversationId, model);
-
-			await fetch(ChatService.buildStreamUrl(id), {
+	
+			await fetch(serverUrl(ChatService.buildStreamUrl(id)), {
 				headers: getAuthHeaders(),
 				method: 'DELETE'
 			});
@@ -376,7 +379,7 @@ export class ChatService {
 	 * caller can pipe it through the SSE parser like a fresh stream.
 	 */
 	static async fetchStreamReplay(streamId: string): Promise<Response> {
-		const resp = await fetch(ChatService.buildStreamUrl(streamId, 0), {
+		const resp = await fetch(serverUrl(ChatService.buildStreamUrl(streamId, 0)), {
 			headers: getAuthHeaders()
 		});
 
@@ -825,7 +828,7 @@ export class ChatService {
 	 * conv::model identity when a model was bound at POST time.
 	 */
 	static async lookupStreamSessions(conversationIds: string[]): Promise<ApiStreamSession[]> {
-		const resp = await fetch(API_STREAM.LOOKUP, {
+		const resp = await fetch(serverUrl(API_STREAM.LOOKUP), {
 			body: JSON.stringify({ conversation_ids: conversationIds }),
 			headers: getJsonHeaders(),
 			method: 'POST'
@@ -925,7 +928,7 @@ export class ChatService {
 		}
 
 		try {
-			const response = await fetch(API_CHAT.COMPLETIONS, {
+			const response = await fetch(serverUrl(API_CHAT.COMPLETIONS), {
 				body: JSON.stringify(requestBody),
 				headers: getJsonHeaders(),
 				method: 'POST',
@@ -963,17 +966,17 @@ export class ChatService {
 	// so issue the GET and abort it right after the status line. 0 on network error
 	static async probeResumeStatus(streamId: string): Promise<number> {
 		if (!streamId) return 0;
-
+	
 		const ac = new AbortController();
-
+	
 		try {
-			const resp = await fetch(ChatService.buildStreamUrl(streamId, 0), {
+			const resp = await fetch(serverUrl(ChatService.buildStreamUrl(streamId, 0)), {
 				headers: getAuthHeaders(),
 				signal: ac.signal
 			});
-
+	
 			ac.abort();
-
+	
 			return resp.status;
 		} catch {
 			return 0;
@@ -992,7 +995,7 @@ export class ChatService {
 		const id = streamIdentity(conversationId, model);
 		const url = ChatService.buildStreamUrl(id, from);
 
-		return await fetch(url, { headers: getAuthHeaders(), method: 'GET', signal });
+		return await fetch(serverUrl(url), { headers: getAuthHeaders(), method: 'GET', signal });
 	}
 
 	/**
@@ -1311,7 +1314,7 @@ export class ChatService {
 				ChatService.saveStreamState(conversationId, 0, options.model ?? null);
 			}
 
-			const response = await fetch(API_CHAT.COMPLETIONS, {
+			const response = await fetch(serverUrl(API_CHAT.COMPLETIONS), {
 				body: JSON.stringify(requestBody),
 				headers,
 				method: 'POST',
@@ -1423,7 +1426,7 @@ export class ChatService {
 		if (model) body.model = model;
 
 		try {
-			const res = await fetch(API_CHAT.CONTROL, {
+			const res = await fetch(serverUrl(API_CHAT.CONTROL), {
 				body: JSON.stringify(body),
 				headers: getJsonHeaders(),
 				method: 'POST'

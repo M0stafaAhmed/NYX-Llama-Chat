@@ -63,6 +63,7 @@ export { uiStore } from './ui.svelte';
 export { settingsStore } from './settings/index.svelte';
 
 export { nyxWorkstationStore } from './nyx-workstation.svelte';
+export { nyxInterfaceStore } from './nyx-interface.svelte';
 export { nyxModelKnowledgeStore } from './nyx-model-knowledge.svelte';
 export { nyxCognitiveStore } from './nyx-cognitive.svelte';
 export { nyxTrainingStore } from './nyx-training.svelte';

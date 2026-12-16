@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import * as Tooltip from '@ggml-org/llama-ui/ui/tooltip';
+	import NyxApplicationShell from '#lib/components/app/chat/ChatScreen/NyxApplicationShell.svelte';
 	import {
 		DialogConfirmation,
 		DialogConversationSelection,
@@ -37,6 +38,7 @@
 		deviceStore,
 		mcpStore,
 		modelsStore,
+		nyxInterfaceStore,
 		serverStore,
 		settingsStore,
 		tabsStore,
@@ -59,6 +61,7 @@
 
 	// migrations and store startup, ordered explicitly instead of import side effects
 	void initStores();
+	nyxInterfaceStore.initialize();
 
 	let innerHeight = $state<number | undefined>();
 	let innerWidth = $state(browser ? window.innerWidth : 0);
@@ -426,7 +429,7 @@
 				</div>
 			{/if}
 
-			{@render children?.()}
+			<NyxApplicationShell {children} />
 		</div>
 
 		<!-- frames the slid page as a rounded card; its corners are masked in the sidebar tint -->

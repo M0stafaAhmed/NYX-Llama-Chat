@@ -33,7 +33,7 @@
 	let datasetFormat = $state<NyxDatasetFormat>(NyxDatasetFormat.JSONL);
 	let datasetName = $state('');
 	let datasetPath = $state('');
-	let datasetRecordCount = $state('');
+	let datasetRecordCount = $state<number | undefined>(undefined);
 	let error = $state('');
 	let hyperparameters = $state<NyxTrainingHyperparameters>(
 		createDefaultNyxTrainingHyperparameters()
@@ -50,32 +50,39 @@
 	}
 
 	function addDataset(): void {
-		const timestamp = new Date().toISOString();
-		const parsedRecordCount = datasetRecordCount.trim() ? Number(datasetRecordCount) : null;
-		const dataset: NyxTrainingDataset = {
-			createdAt: timestamp,
-			description: '',
-			format: datasetFormat,
-			id: crypto.randomUUID(),
-			name: datasetName,
-			path: datasetPath,
-			recordCount: parsedRecordCount,
-			status: NyxTrainingResourceStatus.CONFIGURED,
-			updatedAt: timestamp
-		};
+    try {
+        const timestamp = new Date().toISOString();
 
-		try {
-			nyxTrainingStore.addDataset(dataset);
-			datasetName = '';
-			datasetPath = '';
-			datasetRecordCount = '';
-			notice = `Registered ${dataset.name}.`;
-			error = '';
-		} catch (cause) {
-			showError(cause, 'Unable to register training dataset.');
-		}
-	}
+        const parsedRecordCount =
+            datasetRecordCount == null
+                ? null
+                : Number(datasetRecordCount);
 
+        const dataset: NyxTrainingDataset = {
+            createdAt: timestamp,
+            description: '',
+            format: datasetFormat,
+            id: crypto.randomUUID(),
+            name: datasetName.trim(),
+            path: datasetPath.trim(),
+            recordCount: parsedRecordCount,
+            status: NyxTrainingResourceStatus.CONFIGURED,
+            updatedAt: timestamp
+        };
+
+        nyxTrainingStore.addDataset(dataset);
+
+        datasetName = '';
+        datasetPath = '';
+        datasetRecordCount = undefined;
+
+        notice = `Registered ${dataset.name}.`;
+        error = '';
+    } catch (cause) {
+        console.error('Dataset registration failed:', cause);
+        showError(cause, 'Unable to register training dataset.');
+    }
+}
 	function addJob(): void {
 		const timestamp = new Date().toISOString();
 		const job: NyxTrainingJob = {
@@ -258,6 +265,14 @@
 					<FileDown class="size-icon-sm" /> Download JSONL template
 				</Button>
 			</div>
+
+			{#if notice}
+				<p class="text-sm text-emerald-400" role="status">{notice}</p>
+			{/if}
+
+			{#if error}
+				<p class="text-sm text-destructive" role="alert">{error}</p>
+			{/if}
 
 			<div class="mt-4 space-y-2">
 				{#each nyxTrainingStore.config.datasets as dataset (dataset.id)}
@@ -561,10 +576,6 @@
 			</Button>
 		</div>
 	</div>
-
-	{#if notice}<p class="text-sm text-emerald-400" role="status">{notice}</p>{/if}
-
-	{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
 
 	<input
 		bind:this={manifestInput}
