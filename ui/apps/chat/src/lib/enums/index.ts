@@ -36,6 +36,12 @@ export { DataExportScope, SessionRecordType } from './conversation-import.enums'
 
 export { BooleanString } from './boolean-string.enums';
 
+export {
+	NyxCognitiveMethodStatus,
+	NyxDecisionCheckpointStatus,
+	NyxTieBreak
+} from './nyx-cognitive.enums';
+
 export { ReasoningEffort } from './reasoning-effort.enums';
 
 export {

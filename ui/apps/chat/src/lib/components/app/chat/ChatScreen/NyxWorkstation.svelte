@@ -1,5 +1,6 @@
 <script lang="ts">
 	import NyxCognitiveDiagnostics from './NyxCognitiveDiagnostics.svelte';
+	import NyxCognitiveManager from './NyxCognitiveManager.svelte';
 	import NyxModelKnowledgeManager from './NyxModelKnowledgeManager.svelte';
 	import NyxProfileManager from './NyxProfileManager.svelte';
 	import { Button } from '@ggml-org/llama-ui/ui/button';
@@ -16,7 +17,12 @@
 		Settings2,
 		Sparkles
 	} from '@lucide/svelte';
-	import { chatStore, nyxModelKnowledgeStore, nyxWorkstationStore } from '#lib/stores/index.ts';
+	import {
+		chatStore,
+		nyxCognitiveStore,
+		nyxModelKnowledgeStore,
+		nyxWorkstationStore
+	} from '#lib/stores/index.ts';
 	import { onMount } from 'svelte';
 
 	type Section = 'foundation' | 'models' | 'cognition' | 'training' | 'evaluation' | 'runtime';
@@ -80,6 +86,7 @@
 	onMount(() => {
 		nyxWorkstationStore.initialize();
 		nyxModelKnowledgeStore.initialize();
+		nyxCognitiveStore.initialize();
 	});
 
 	async function applyProfile(): Promise<void> {
@@ -112,7 +119,7 @@
 			<p class="font-semibold">NYX Workstation</p>
 
 			<span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400"
-				>Phase 2</span
+				>Phase 3</span
 			>
 		</div>
 
@@ -178,7 +185,7 @@
 
 			<div class="mt-auto rounded-xl border border-white/10 bg-white/5 p-3">
 				<div class="flex items-center gap-2 text-xs font-medium text-emerald-300">
-					<CheckCircle2 class="size-icon-sm" /> Phases 1-2 active
+					<CheckCircle2 class="size-icon-sm" /> Phases 1-3 active
 				</div>
 
 				<p class="mt-2 text-xs text-neutral-500">
@@ -251,6 +258,19 @@
 					</div>
 
 					<NyxModelKnowledgeManager />
+				{:else if activeSection === 'cognition'}
+					<NyxCognitiveManager />
+
+					<div class="mt-5 rounded-xl border border-border bg-muted/30 p-4">
+						<p class="font-medium">Evaluation evidence</p>
+
+						<p class="mt-1 text-sm text-muted-foreground">
+							Import an existing evaluation report to inspect recorded status and method rankings.
+							The report is evidence, not proof that the selected checkpoint is currently loaded.
+						</p>
+					</div>
+
+					<NyxCognitiveDiagnostics />
 				{:else if activeSection === 'evaluation'}
 					<div class="mb-5 rounded-xl border border-border bg-muted/30 p-4">
 						<p class="font-medium">Phase 1 evidence viewer</p>

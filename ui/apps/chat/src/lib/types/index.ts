@@ -157,6 +157,12 @@ export type {
 	NyxModelKnowledgeConfig,
 	NyxResourceStatus
 } from './nyx-model-knowledge';
+export type {
+	NyxCognitiveConfig,
+	NyxCognitiveMethod,
+	NyxDecisionCheckpoint,
+	NyxRoutingConfig
+} from './nyx-cognitive';
 
 // Common types
 export type {

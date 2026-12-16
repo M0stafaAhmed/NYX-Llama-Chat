@@ -64,6 +64,7 @@ export { settingsStore } from './settings/index.svelte';
 
 export { nyxWorkstationStore } from './nyx-workstation.svelte';
 export { nyxModelKnowledgeStore } from './nyx-model-knowledge.svelte';
+export { nyxCognitiveStore } from './nyx-cognitive.svelte';
 
 export { permissionsStore } from './permissions.svelte';
 

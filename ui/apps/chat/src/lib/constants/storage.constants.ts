@@ -35,6 +35,9 @@ export const NYX_WORKSTATION_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.nyxWorkstat
 /** Browser-local NYX checkpoint and knowledge-source catalog. */
 export const NYX_MODEL_KNOWLEDGE_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.nyxModelKnowledge`;
 
+/** Browser-local NYX cognitive engine configuration. */
+export const NYX_COGNITIVE_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.nyxCognitive`;
+
 /** Recently used model ids, most recent first, backend-qualified. */
 export const RECENT_MODELS_LOCALSTORAGE_KEY = `${STORAGE_APP_NAME}.recentModels`;
 
