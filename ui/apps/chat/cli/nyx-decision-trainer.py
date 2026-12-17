@@ -99,27 +99,111 @@ def load_bundle(root):
     return methods, parts, required
 
 
-def load_bundles(roots):
+def load_template_file(path):
+    rows = [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    if not rows:
+        raise ValueError(f"Training dataset {path} is empty")
+
+    methods = {}
+    parts = collections.defaultdict(list)
+    seen = set()
+    for raw in rows:
+        if raw.get("schema") != "nyx.training.example.v1":
+            raise ValueError(f"Unsupported JSONL schema in {path}")
+        task_id = str(raw.get("id", "")).strip()
+        request = str(raw.get("request", "")).strip()
+        context = str(raw.get("context", "")).strip()
+        if not task_id or not request or task_id in seen:
+            raise ValueError(f"Invalid or duplicate training example id in {path}")
+        seen.add(task_id)
+
+        candidates = raw.get("candidate_methods")
+        required = raw.get("required_method_ids")
+        optional = raw.get("optional_method_ids")
+        if not isinstance(candidates, list) or not isinstance(required, list) or not isinstance(optional, list):
+            raise ValueError(f"Invalid training example structure: {task_id}")
+
+        candidate_ids = []
+        for candidate in candidates:
+            if not isinstance(candidate, dict):
+                raise ValueError(f"Invalid candidate method in {task_id}")
+            method_id = str(candidate.get("id", "")).strip()
+            title = str(candidate.get("title", "")).strip()
+            if not method_id or not title:
+                raise ValueError(f"Candidate method missing id/title in {task_id}")
+            candidate_ids.append(method_id)
+            previous = methods.get(method_id)
+            if previous and previous != title:
+                raise ValueError(f"Conflicting title for {method_id} in {path}")
+            methods[method_id] = title
+
+        required = [str(item).strip() for item in required]
+        optional = [str(item).strip() for item in optional]
+        if any(not item for item in required + optional):
+            raise ValueError(f"Empty method id in {task_id}")
+        if not set(required + optional) <= set(candidate_ids):
+            raise ValueError(f"Required/optional method missing from candidates in {task_id}")
+        if raw.get("abstain") is True and required:
+            raise ValueError(f"Abstain example has required methods: {task_id}")
+
+        irrelevant = [
+            method_id for method_id in candidate_ids
+            if method_id not in set(required) | set(optional)
+        ]
+        task = request if not context else f"{context}\n\n{request}"
+        parts["train"].append(
+            {
+                "task_id": task_id,
+                "task": task,
+                "required_methods": required,
+                "optional_methods": optional,
+                "irrelevant_methods": irrelevant,
+                "uncertain_methods": [],
+            }
+        )
+
+    return methods, parts, {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+    }
+
+
+def load_sources(paths):
     combined = collections.defaultdict(list)
-    methods = None
+    methods = {}
     seen = set()
     hashes = {}
-    for root in roots:
-        bundle_methods, parts, files = load_bundle(root)
-        if methods is not None and bundle_methods != methods:
-            raise ValueError("All dataset bundles must use the same methods.json")
-        methods = bundle_methods
+
+    for path in paths:
+        if path.is_dir():
+            source_methods, parts, files = load_bundle(path)
+            source_hashes = {
+                name: hashlib.sha256((path / name).read_bytes()).hexdigest() for name in files
+            }
+        elif path.is_file() and path.suffix.lower() == ".jsonl":
+            source_methods, parts, source_hashes = load_template_file(path)
+        else:
+            raise ValueError(f"Training source must be a dataset bundle directory or JSONL file: {path}")
+
+        for method_id, text in source_methods.items():
+            current = methods.get(method_id)
+            if current is None or len(text) > len(current):
+                methods[method_id] = text
+
         for rows in parts.values():
             ids = {row["task_id"] for row in rows}
             if ids & seen:
-                raise ValueError("Dataset bundles contain duplicate task IDs")
+                raise ValueError("Training sources contain duplicate task IDs")
             seen |= ids
         for key, rows in parts.items():
             combined[key].extend(rows)
-        hashes[str(root)] = {
-            name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in files
-        }
-    return methods or {}, combined, hashes
+
+        hashes[str(path)] = source_hashes
+
+    return methods, combined, hashes
 
 
 def main():
@@ -145,13 +229,15 @@ def main():
         raise ValueError("Invalid weight decay")
 
     roots = [path.resolve() for path in args.data]
-    methods, parts, data_hashes = load_bundles(roots)
+    methods, parts, data_hashes = load_sources(roots)
     pairs = [
         (row["task"], methods[method], float(label))
         for row in parts["train"]
         for field, label in (("required_methods", 1), ("irrelevant_methods", 0))
         for method in row[field]
     ]
+    if not pairs:
+        raise ValueError("Training sources produced no positive/negative scoring pairs")
     print("STRUCTURE: PASS", flush=True)
     print("TRAIN_PAIRS:", len(pairs), flush=True)
     if args.check_only:
