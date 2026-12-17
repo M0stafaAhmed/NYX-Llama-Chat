@@ -556,14 +556,19 @@ export async function main(argv) {
 				? 'python'
 				: 'python3');
 	const trainer = options.nyxTrainer ? resolve(options.nyxTrainer) : bundledTrainer;
-	const trainingManager = createNyxTrainingManager({ python, trainer });
+	const nyxRoot = options.nyxRoot ? resolve(options.nyxRoot) : String.raw`D:\NYX`;
+	const trainingManager = createNyxTrainingManager({
+		methodsFile: join(nyxRoot, 'decision', 'bridge', 'methods.json'),
+		python,
+		trainer
+	});
 	const evaluator = options.nyxEvaluator
 		? resolve(options.nyxEvaluator)
 		: String.raw`D:\NYX\decision\cognitive\cognitive.py`;
 	const evaluationManager = createNyxEvaluationManager({
 		evaluator,
 		python,
-		root: options.nyxRoot ? resolve(options.nyxRoot) : String.raw`D:\NYX`,
+		root: nyxRoot,
 		runner: join(PACKAGE_ROOT, 'cli', 'nyx-cognitive-evaluate.py')
 	});
 	const server = createChatServer({ evaluationManager, server: options.server, trainingManager });

@@ -81,7 +81,11 @@ export function validateTrainingRequest(/** @type {any} */ value) {
 	};
 }
 
-function argsFor(/** @type {string} */ trainer, /** @type {TrainingRequest} */ request) {
+function argsFor(
+	/** @type {string} */ trainer,
+	/** @type {string | undefined} */ methodsFile,
+	/** @type {TrainingRequest} */ request
+) {
 	const h = request.hyperparameters;
 	const args = [
 		trainer,
@@ -104,6 +108,7 @@ function argsFor(/** @type {string} */ trainer, /** @type {TrainingRequest} */ r
 		'--weight-decay',
 		String(h.weightDecay)
 	];
+	if (methodsFile) args.push('--methods-file', methodsFile);
 
 	for (const path of request.datasetPaths) args.push('--data', path);
 
@@ -124,7 +129,11 @@ function publicState(/** @type {TrainingState} */ state) {
 }
 
 export function createNyxTrainingManager(
-	/** @type {{ python: string, trainer: string }} */ { python, trainer }
+	/** @type {{ methodsFile?: string, python: string, trainer: string }} */ {
+		methodsFile,
+		python,
+		trainer
+	}
 ) {
 	/** @type {import('node:child_process').ChildProcess | null} */
 	let child = null;
@@ -201,7 +210,7 @@ export function createNyxTrainingManager(
 			telemetry: {}
 		};
 
-		const process = spawn(python, argsFor(trainer, request), {
+		const process = spawn(python, argsFor(trainer, methodsFile, request), {
 			cwd: dirname(trainer),
 			stdio: ['ignore', 'pipe', 'pipe'],
 			windowsHide: true

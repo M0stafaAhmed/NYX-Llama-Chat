@@ -39,7 +39,10 @@ def main():
             if isinstance(value, dict) and value.get("methods.json")
         ]
         if not bundle_hashes or any(value != module.METHODS_SHA for value in bundle_hashes):
-            raise ValueError("Candidate checkpoint methods do not match the cognitive evaluator")
+            raise ValueError(
+                "Candidate was trained without the canonical cognitive method representations; "
+                "retrain this Phase 4 run with the corrected trainer"
+            )
         normalized = copy.deepcopy(data)
         normalized["data_hashes"]["methods.json"] = module.METHODS_SHA
         normalized.setdefault("config", {})["max_length"] = module.MAX_LENGTH

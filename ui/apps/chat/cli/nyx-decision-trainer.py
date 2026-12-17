@@ -171,7 +171,7 @@ def load_template_file(path):
     }
 
 
-def load_sources(paths):
+def load_sources(paths, canonical_methods=None, canonical_methods_hash=None):
     combined = collections.defaultdict(list)
     methods = {}
     seen = set()
@@ -187,6 +187,17 @@ def load_sources(paths):
             source_methods, parts, source_hashes = load_template_file(path)
         else:
             raise ValueError(f"Training source must be a dataset bundle directory or JSONL file: {path}")
+
+        if canonical_methods is not None:
+            missing = set(source_methods) - set(canonical_methods)
+            if missing:
+                raise ValueError(f"Methods missing from canonical representations: {sorted(missing)}")
+            source_methods = {
+                method_id: canonical_methods[method_id] for method_id in source_methods
+            }
+            source_hashes["methods.json"] = canonical_methods_hash
+        elif path.is_file():
+            raise ValueError("JSONL training requires --methods-file")
 
         for method_id, text in source_methods.items():
             current = methods.get(method_id)
@@ -211,6 +222,7 @@ def main():
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--data", type=Path, action="append", required=True)
+    parser.add_argument("--methods-file", type=Path)
     parser.add_argument("--epochs", type=int, default=1)
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--learning-rate", type=float, default=2e-5)
@@ -229,7 +241,15 @@ def main():
         raise ValueError("Invalid weight decay")
 
     roots = [path.resolve() for path in args.data]
-    methods, parts, data_hashes = load_sources(roots)
+    canonical_methods = None
+    canonical_methods_hash = None
+    if args.methods_file:
+        methods_raw = args.methods_file.resolve(strict=True).read_bytes()
+        canonical_methods = json.loads(methods_raw.decode("utf-8-sig"))
+        canonical_methods_hash = hashlib.sha256(methods_raw).hexdigest()
+    methods, parts, data_hashes = load_sources(
+        roots, canonical_methods, canonical_methods_hash
+    )
     pairs = [
         (row["task"], methods[method], float(label))
         for row in parts["train"]
