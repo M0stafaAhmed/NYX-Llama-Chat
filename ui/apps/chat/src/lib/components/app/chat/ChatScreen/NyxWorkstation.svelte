@@ -115,35 +115,36 @@
 
 <!-- Entry point of the native interface only; the NYX interface has its own application shell -->
 {#if nyxInterfaceStore.mode === 'native'}
-<div
-	class="pointer-events-auto mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-violet-500/25 bg-gradient-to-r from-violet-500/10 via-background to-background px-4 py-3 shadow-sm"
->
-	<div class="min-w-0">
-		<div class="flex items-center gap-2">
-			<Sparkles class="size-icon-md text-violet-400" />
+	<div
+		class="pointer-events-auto mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-violet-500/25 bg-gradient-to-r from-violet-500/10 via-background to-background px-4 py-3 shadow-sm"
+	>
+		<div class="min-w-0">
+			<div class="flex items-center gap-2">
+				<Sparkles class="size-icon-md text-violet-400" />
 
-			<p class="font-semibold">NYX Workstation</p>
+				<p class="font-semibold">NYX Workstation</p>
 
-			<span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400"
-				>Phase 4</span
-			>
+				<span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400"
+					>Phase 5</span
+				>
+			</div>
+
+			<p class="mt-1 truncate text-xs text-muted-foreground">
+				Active: {nyxWorkstationStore.activeProfile.name}
+			</p>
+
+			{#if applyStatus}<p class="mt-1 text-xs text-violet-300" role="status">{applyStatus}</p>{/if}
 		</div>
 
-		<p class="mt-1 truncate text-xs text-muted-foreground">
-			Active: {nyxWorkstationStore.activeProfile.name}
-		</p>
+		<div class="flex shrink-0 gap-2">
+			<Button onclick={() => nyxInterfaceStore.activate()} size="sm" variant="outline">Apply</Button
+			>
 
-		{#if applyStatus}<p class="mt-1 text-xs text-violet-300" role="status">{applyStatus}</p>{/if}
+			<Button onclick={() => (open = true)} size="sm">
+				Open <ChevronRight class="size-icon-sm" />
+			</Button>
+		</div>
 	</div>
-
-	<div class="flex shrink-0 gap-2">
-		<Button onclick={() => nyxInterfaceStore.activate()} size="sm" variant="outline">Apply</Button>
-
-		<Button onclick={() => (open = true)} size="sm">
-			Open <ChevronRight class="size-icon-sm" />
-		</Button>
-	</div>
-</div>
 {/if}
 
 <Dialog.Root bind:open>

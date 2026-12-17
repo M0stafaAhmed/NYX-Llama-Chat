@@ -5,6 +5,7 @@
 	import NyxModelKnowledgeManager from './NyxModelKnowledgeManager.svelte';
 	import NyxProfileManager from './NyxProfileManager.svelte';
 	import NyxTrainingManager from './NyxTrainingManager.svelte';
+	import NyxEvaluationManager from './NyxEvaluationManager.svelte';
 	import { chatStore, nyxModelKnowledgeStore, nyxWorkstationStore } from '#lib/stores/index.ts';
 	import type { NyxSection } from '#lib/stores/nyx-interface.svelte.ts';
 
@@ -104,16 +105,9 @@
 {:else if section === 'training'}
 	<NyxTrainingManager />
 {:else if section === 'evaluation'}
-	<div class="mb-5 rounded-xl border border-border bg-muted/30 p-4">
-		<p class="font-medium">Phase 1 evidence viewer</p>
+	<NyxEvaluationManager />
 
-		<p class="mt-1 text-sm text-muted-foreground">
-			The existing offline diagnostics viewer stays available. Evaluation job control and
-			checkpoint promotion arrive in Phase 5.
-		</p>
-	</div>
-
-	<NyxCognitiveDiagnostics />
+	<div class="mt-5"><NyxCognitiveDiagnostics /></div>
 {:else}
 	{@const SelectedPhaseIcon = selectedPhase.icon}
 	<div

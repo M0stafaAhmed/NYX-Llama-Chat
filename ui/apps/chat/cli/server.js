@@ -10,6 +10,7 @@
  */
 
 import { createNyxTrainingManager } from './nyx-training.js';
+import { createNyxEvaluationManager } from './nyx-evaluation.js';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { cp, readdir, stat, writeFile } from 'node:fs/promises';
@@ -67,9 +68,10 @@ const MIME_TYPES = {
 	'.woff': 'font/woff',
 	'.woff2': 'font/woff2'
 };
-const SERVE_OPTIONS = ['host', 'nyx-python', 'nyx-trainer', 'open', 'port'];
+const SERVE_OPTIONS = ['host', 'nyx-evaluator', 'nyx-python', 'nyx-trainer', 'open', 'port'];
 const BUILD_OPTIONS = ['force', 'out'];
 const NYX_TRAINING_PATH = '/nyx/api/training';
+const NYX_EVALUATION_PATH = '/nyx/api/evaluation';
 
 export const USAGE = `Usage: llama-chat [options]
        llama-chat build [--out <dir>] [--force]
@@ -89,6 +91,7 @@ Options:
   --no-open        do not open the browser
   --nyx-python <path>  Python executable for the NYX decision trainer
   --nyx-trainer <path> NYX decision trainer script
+  --nyx-evaluator <path> NYX cognitive evaluator script
   -v, --version    print the version
   -h, --help       print this help
 
@@ -111,7 +114,7 @@ export function packageVersion() {
  * Reads the command line. No verb serves the app, `start` means the same, and `build` writes it
  * to a folder.
  * @param {string[]} argv the arguments after the command
- * @returns {{ command: 'build' | 'serve', force: boolean, help: boolean, host: string, nyxPython: string, nyxTrainer: string, open: boolean, out: string, port: number, server: string, version: boolean }}
+ * @returns {{ command: 'build' | 'serve', force: boolean, help: boolean, host: string, nyxEvaluator: string, nyxPython: string, nyxTrainer: string, open: boolean, out: string, port: number, server: string, version: boolean }}
  */
 export function parseCliArgs(argv) {
 	const { positionals, values } = parseArgs({
@@ -124,6 +127,7 @@ export function parseCliArgs(argv) {
 			host: { type: 'string' },
 			'nyx-python': { type: 'string' },
 			'nyx-trainer': { type: 'string' },
+			'nyx-evaluator': { type: 'string' },
 			open: { type: 'boolean' },
 			out: { type: 'string' },
 			port: { type: 'string' },
@@ -180,6 +184,7 @@ export function parseCliArgs(argv) {
 		host: values.host ?? DEFAULTS.host,
 		nyxPython: values['nyx-python'] ?? '',
 		nyxTrainer: values['nyx-trainer'] ?? '',
+		nyxEvaluator: values['nyx-evaluator'] ?? '',
 		open: values.open ?? true,
 		out: values.out ?? DEFAULTS.out,
 		port,
@@ -320,13 +325,44 @@ function defaultServer(req) {
 /**
  * The HTTP server: the files of `dist`, read-only. It answers config.json itself, so the app
  * talks to `server`, or by default to llama-server's default port, instead of this address.
- * @param {{ distDir?: string, server?: string, trainingManager?: ReturnType<typeof createNyxTrainingManager> | null }} [options]
+ * @param {{ distDir?: string, evaluationManager?: ReturnType<typeof createNyxEvaluationManager> | null, server?: string, trainingManager?: ReturnType<typeof createNyxTrainingManager> | null }} [options]
  */
-export function createChatServer({ distDir = DIST_DIR, server = '', trainingManager = null } = {}) {
+export function createChatServer({
+	distDir = DIST_DIR,
+	evaluationManager = null,
+	server = '',
+	trainingManager = null
+} = {}) {
 	const root = normalize(distDir);
 
 	return http.createServer(async (req, res) => {
 		const { pathname } = new URL(req.url ?? '/', 'http://localhost');
+
+		if (pathname === `${NYX_EVALUATION_PATH}/status` && req.method === 'GET') {
+			if (!evaluationManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
+			sendJson(res, 200, evaluationManager.status());
+			return;
+		}
+
+		if (pathname === `${NYX_EVALUATION_PATH}/start` && req.method === 'POST') {
+			if (!evaluationManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
+			try {
+				sendJson(res, 202, evaluationManager.start());
+			} catch (error) {
+				sendJson(res, 409, { error: error instanceof Error ? error.message : String(error) });
+			}
+			return;
+		}
+
+		if (pathname === `${NYX_EVALUATION_PATH}/cancel` && req.method === 'POST') {
+			if (!evaluationManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
+			try {
+				sendJson(res, 202, evaluationManager.cancel());
+			} catch (error) {
+				sendJson(res, 409, { error: error instanceof Error ? error.message : String(error) });
+			}
+			return;
+		}
 
 		if (pathname === `${NYX_TRAINING_PATH}/status` && req.method === 'GET') {
 			if (!trainingManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
@@ -510,7 +546,11 @@ export async function main(argv) {
 				: 'python3');
 	const trainer = options.nyxTrainer ? resolve(options.nyxTrainer) : bundledTrainer;
 	const trainingManager = createNyxTrainingManager({ python, trainer });
-	const server = createChatServer({ server: options.server, trainingManager });
+	const evaluator = options.nyxEvaluator
+		? resolve(options.nyxEvaluator)
+		: String.raw`D:\NYX\decision\cognitive\cognitive.py`;
+	const evaluationManager = createNyxEvaluationManager({ evaluator, python });
+	const server = createChatServer({ evaluationManager, server: options.server, trainingManager });
 
 	return new Promise((resolve) => {
 		server.on('error', (error) => {
