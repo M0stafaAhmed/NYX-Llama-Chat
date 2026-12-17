@@ -5,11 +5,13 @@
 	import { Boxes, CheckCircle2, MessageSquare, Plus, Sparkles, Undo2 } from '@lucide/svelte';
 	import {
 		conversationsStore,
+		modelsStore,
 		nyxCognitiveStore,
 		nyxInterfaceStore,
 		nyxModelKnowledgeStore,
 		nyxTrainingStore,
-		nyxWorkstationStore
+		nyxWorkstationStore,
+		serverStore
 	} from '#lib/stores/index.ts';
 	import type { NyxWorkspaceView } from '#lib/stores/nyx-interface.svelte.ts';
 	import { page } from '$app/state';
@@ -31,12 +33,27 @@
 	const selected = $derived(NYX_SECTIONS.find((section) => section.id === view));
 
 	let lastConversationId: string | undefined = untrack(() => page.params.id);
+	let runtimeModelError = $state('');
+	const runtimeModel = $derived(modelsStore.selectedModel);
+	const runtimeModelBusy = $derived(
+		runtimeModel
+			? modelsStore.isModelLoading(runtimeModel.id) ||
+				modelsStore.status.isOperationInProgress(runtimeModel.id)
+			: false
+	);
 
 	onMount(() => {
 		nyxWorkstationStore.initialize();
 		nyxModelKnowledgeStore.initialize();
 		nyxCognitiveStore.initialize();
 		nyxTrainingStore.initialize();
+		void modelsStore
+			.fetch()
+			.then(() => modelsStore.ensureFirstModelSelected())
+			.catch((cause) => {
+				runtimeModelError =
+					cause instanceof Error ? cause.message : 'Unable to discover runtime models.';
+			});
 	});
 
 	// opening or switching a conversation brings the chat workspace forward; the mode is untouched
@@ -60,6 +77,36 @@
 		nyxInterfaceStore.setView('chat');
 		conversationsStore.openNewChat();
 	}
+
+	async function selectRuntimeModel(event: Event): Promise<void> {
+		const modelId = (event.currentTarget as HTMLSelectElement).value;
+
+		if (!modelId || modelId === modelsStore.selectedModelId) return;
+
+		runtimeModelError = '';
+
+		try {
+			const previouslyLoaded = [...modelsStore.loadedModelIds];
+
+			await modelsStore.selectModelById(modelId, { recordRecent: true });
+
+			if (!serverStore.isRouterMode) return;
+
+			// Load the requested model before releasing the previous one. The router's
+			// --models-max 1 policy can evict the idle model itself; the explicit unload
+			// below also keeps the workstation state deterministic when the limit is higher.
+			await modelsStore.status.ensureLoaded(modelId);
+
+			for (const loadedModelId of previouslyLoaded) {
+				if (loadedModelId !== modelId && modelsStore.isModelLoaded(loadedModelId)) {
+					await modelsStore.status.unload(loadedModelId);
+				}
+			}
+		} catch (cause) {
+			runtimeModelError =
+				cause instanceof Error ? cause.message : 'Unable to switch the runtime model.';
+		}
+	}
 </script>
 
 <div class={isNyx ? 'flex min-h-dvh flex-col' : 'contents'}>
@@ -81,18 +128,47 @@
 				</div>
 			</div>
 
-			<Button
-				aria-label="Return to Native Chat"
-				onclick={() => nyxInterfaceStore.returnToNative()}
-				size="sm"
-				variant="outline"
-			>
-				<Undo2 class="size-icon-sm" />
+			<div class="flex shrink-0 items-center gap-2">
+				<label class="hidden text-xs text-neutral-400 lg:block" for="nyx-runtime-model">Model</label>
 
-				<span class="hidden sm:inline">Return to Native Chat</span>
+				<select
+					aria-label="Runtime model"
+					class="max-w-56 rounded-md border border-white/15 bg-neutral-900 px-2 py-1.5 text-xs text-neutral-100 outline-none transition-colors hover:border-violet-400/50 focus:border-violet-400 disabled:cursor-wait disabled:opacity-60"
+					disabled={modelsStore.loading || modelsStore.updating || runtimeModelBusy}
+					id="nyx-runtime-model"
+					onchange={selectRuntimeModel}
+					value={modelsStore.selectedModelId ?? ''}
+				>
+					{#if modelsStore.models.length === 0}
+						<option value="">No runtime models</option>
+					{:else}
+						{#each modelsStore.getVisibleModels() as model (model.id)}
+							<option value={model.id}>{model.name}</option>
+						{/each}
+					{/if}
+				</select>
 
-				<span class="sm:hidden">Native</span>
-			</Button>
+				{#if runtimeModelBusy}
+					<span class="hidden text-xs text-violet-300 md:inline">Switching…</span>
+				{:else if runtimeModelError}
+					<span class="hidden max-w-48 truncate text-xs text-red-300 md:inline" title={runtimeModelError}
+						>Switch failed</span
+					>
+				{/if}
+
+				<Button
+					aria-label="Return to Native Chat"
+					onclick={() => nyxInterfaceStore.returnToNative()}
+					size="sm"
+					variant="outline"
+				>
+					<Undo2 class="size-icon-sm" />
+
+					<span class="hidden sm:inline">Return to Native Chat</span>
+
+					<span class="sm:hidden">Native</span>
+				</Button>
+			</div>
 		</header>
 	{/if}
 
