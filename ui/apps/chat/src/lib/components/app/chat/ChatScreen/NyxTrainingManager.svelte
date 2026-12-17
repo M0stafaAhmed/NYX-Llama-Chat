@@ -185,15 +185,32 @@
 
 			if (datasets.some((dataset) => !dataset))
 				throw new Error('A selected dataset no longer exists.');
-			if (datasets.some((dataset) => dataset?.format !== NyxDatasetFormat.DIRECTORY))
-				throw new Error('The current decision trainer requires dataset bundle directories.');
+			if (
+				datasets.some(
+					(dataset) =>
+						dataset?.format !== NyxDatasetFormat.DIRECTORY &&
+						dataset?.format !== NyxDatasetFormat.JSONL
+				)
+			)
+				throw new Error('The decision trainer accepts dataset bundle directories or NYX JSONL files.');
 
 			nyxTrainingStore.addJob(job);
 			runtimeBusy = true;
 			applyRuntime(
 				await startNyxTraining({
 					baseCheckpointPath: checkpoint.path,
-					datasetPaths: datasets.map((dataset) => dataset!.path),
+					datasetPaths: datasets.map((dataset) => {
+						const value = dataset!;
+						if (
+							value.format === NyxDatasetFormat.JSONL &&
+							!value.path.toLowerCase().endsWith('.jsonl') &&
+							value.name.toLowerCase().endsWith('.jsonl')
+						) {
+							const separator = value.path.includes('\\') ? '\\' : '/';
+							return `${value.path.replace(/[\\/]+$/, '')}${separator}${value.name}`;
+						}
+						return value.path;
+					}),
 					hyperparameters: job.hyperparameters,
 					jobId: job.id,
 					outputDirectory: job.outputPath
@@ -337,9 +354,9 @@
 		<p class="font-medium text-violet-300">Local decision-model trainer</p>
 
 		<p class="mt-1 text-muted-foreground">
-			Start Training runs the supervised trainer through this local server. Dataset bundle directories
-			must contain reviewed.jsonl, methods.json, split.json and review-log.json. The trainer creates a
-			new timestamped checkpoint and never writes into the selected base checkpoint.
+			Start Training runs the supervised trainer through this local server. It accepts either NYX
+			JSONL files generated from the downloadable template or validated dataset bundle directories.
+			The trainer creates a new timestamped checkpoint and never writes into the selected base checkpoint.
 		</p>
 	</div>
 
@@ -352,7 +369,7 @@
 					</h3>
 
 					<p class="mt-1 text-xs text-muted-foreground">
-						Register one or more existing decision-training bundle directories.
+						Register NYX template JSONL files or existing decision-training bundle directories.
 					</p>
 				</div>
 
@@ -364,7 +381,7 @@
 			<div class="mt-4 grid gap-2 sm:grid-cols-2">
 				<Input bind:value={datasetName} placeholder="Dataset name" />
 
-				<Input bind:value={datasetPath} placeholder="Dataset bundle directory" />
+				<Input bind:value={datasetPath} placeholder="JSONL file or dataset bundle path" />
 
 				<select
 					bind:value={datasetFormat}
