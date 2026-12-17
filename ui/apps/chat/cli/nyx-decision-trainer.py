@@ -445,7 +445,7 @@ def main():
             "warmup_ratio": args.warmup_ratio,
             "weight_decay": args.weight_decay,
         },
-        "data_hashes": data_hashes,
+        "data_hashes": {\n            "methods.json": next(iter(data_hashes.values()))["methods.json"],\n            "bundles": data_hashes,\n        },
     }
     (temporary / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     if not (temporary / "config.json").is_file() or not list(temporary.glob("*.safetensors")):

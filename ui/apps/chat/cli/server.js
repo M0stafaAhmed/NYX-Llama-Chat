@@ -68,7 +68,15 @@ const MIME_TYPES = {
 	'.woff': 'font/woff',
 	'.woff2': 'font/woff2'
 };
-const SERVE_OPTIONS = ['host', 'nyx-evaluator', 'nyx-python', 'nyx-trainer', 'open', 'port'];
+const SERVE_OPTIONS = [
+	'host',
+	'nyx-evaluator',
+	'nyx-python',
+	'nyx-root',
+	'nyx-trainer',
+	'open',
+	'port'
+];
 const BUILD_OPTIONS = ['force', 'out'];
 const NYX_TRAINING_PATH = '/nyx/api/training';
 const NYX_EVALUATION_PATH = '/nyx/api/evaluation';
@@ -92,6 +100,7 @@ Options:
   --nyx-python <path>  Python executable for the NYX decision trainer
   --nyx-trainer <path> NYX decision trainer script
   --nyx-evaluator <path> NYX cognitive evaluator script
+  --nyx-root <path> NYX root containing config, decision and Thinking data
   -v, --version    print the version
   -h, --help       print this help
 
@@ -114,7 +123,7 @@ export function packageVersion() {
  * Reads the command line. No verb serves the app, `start` means the same, and `build` writes it
  * to a folder.
  * @param {string[]} argv the arguments after the command
- * @returns {{ command: 'build' | 'serve', force: boolean, help: boolean, host: string, nyxEvaluator: string, nyxPython: string, nyxTrainer: string, open: boolean, out: string, port: number, server: string, version: boolean }}
+ * @returns {{ command: 'build' | 'serve', force: boolean, help: boolean, host: string, nyxEvaluator: string, nyxPython: string, nyxRoot: string, nyxTrainer: string, open: boolean, out: string, port: number, server: string, version: boolean }}
  */
 export function parseCliArgs(argv) {
 	const { positionals, values } = parseArgs({
@@ -126,6 +135,7 @@ export function parseCliArgs(argv) {
 			help: { short: 'h', type: 'boolean' },
 			host: { type: 'string' },
 			'nyx-python': { type: 'string' },
+			'nyx-root': { type: 'string' },
 			'nyx-trainer': { type: 'string' },
 			'nyx-evaluator': { type: 'string' },
 			open: { type: 'boolean' },
@@ -183,6 +193,7 @@ export function parseCliArgs(argv) {
 		help: values.help ?? false,
 		host: values.host ?? DEFAULTS.host,
 		nyxPython: values['nyx-python'] ?? '',
+		nyxRoot: values['nyx-root'] ?? '',
 		nyxTrainer: values['nyx-trainer'] ?? '',
 		nyxEvaluator: values['nyx-evaluator'] ?? '',
 		open: values.open ?? true,
@@ -347,7 +358,7 @@ export function createChatServer({
 		if (pathname === `${NYX_EVALUATION_PATH}/start` && req.method === 'POST') {
 			if (!evaluationManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
 			try {
-				sendJson(res, 202, evaluationManager.start());
+				sendJson(res, 202, evaluationManager.start(await readJson(req)));
 			} catch (error) {
 				sendJson(res, 409, { error: error instanceof Error ? error.message : String(error) });
 			}
@@ -549,7 +560,12 @@ export async function main(argv) {
 	const evaluator = options.nyxEvaluator
 		? resolve(options.nyxEvaluator)
 		: String.raw`D:\NYX\decision\cognitive\cognitive.py`;
-	const evaluationManager = createNyxEvaluationManager({ evaluator, python });
+	const evaluationManager = createNyxEvaluationManager({
+		evaluator,
+		python,
+		root: options.nyxRoot ? resolve(options.nyxRoot) : String.raw`D:\NYX`,
+		runner: join(PACKAGE_ROOT, 'cli', 'nyx-cognitive-evaluate.py')
+	});
 	const server = createChatServer({ evaluationManager, server: options.server, trainingManager });
 
 	return new Promise((resolve) => {
