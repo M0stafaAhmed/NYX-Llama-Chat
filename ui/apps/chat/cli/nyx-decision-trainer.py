@@ -190,10 +190,53 @@ def load_sources(paths, canonical_methods=None, canonical_methods_hash=None):
 
         if canonical_methods is not None:
             missing = set(source_methods) - set(canonical_methods)
-            if missing:
+            if missing and path.is_dir():
                 raise ValueError(f"Methods missing from canonical representations: {sorted(missing)}")
+            if missing:
+                labelled = {
+                    row["task_id"]: sorted(
+                        (
+                            set(row["required_methods"])
+                            | set(row["optional_methods"])
+                        )
+                        & missing
+                    )
+                    for rows in parts.values()
+                    for row in rows
+                    if (
+                        set(row["required_methods"])
+                        | set(row["optional_methods"])
+                    )
+                    & missing
+                }
+                if labelled:
+                    raise ValueError(
+                        "Required/optional labels are absent from the cognitive evaluator catalog: "
+                        + json.dumps(labelled, sort_keys=True)
+                    )
+                for rows in parts.values():
+                    for row in rows:
+                        row["irrelevant_methods"] = [
+                            method_id
+                            for method_id in row["irrelevant_methods"]
+                            if method_id in canonical_methods
+                        ]
+                        row["uncertain_methods"] = [
+                            method_id
+                            for method_id in row["uncertain_methods"]
+                            if method_id in canonical_methods
+                        ]
+                event(
+                    "warning",
+                    message=(
+                        "Ignored candidate-only method IDs absent from the cognitive evaluator: "
+                        + ", ".join(sorted(missing))
+                    ),
+                )
             source_methods = {
-                method_id: canonical_methods[method_id] for method_id in source_methods
+                method_id: canonical_methods[method_id]
+                for method_id in source_methods
+                if method_id in canonical_methods
             }
             source_hashes["methods.json"] = canonical_methods_hash
         elif path.is_file():
