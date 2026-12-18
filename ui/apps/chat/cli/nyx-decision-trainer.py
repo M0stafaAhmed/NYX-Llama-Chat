@@ -1,263 +1,104 @@
-"""NYX decision-model trainer derived from the validated inclusive trainer workflow."""
+"""NYX decision-model trainer derived from the validated inclusive trainer workflow.
+
+The trainer never reads a source format directly. Every ``--data`` source is
+normalized by its adapter into one representation (``nyx_dataset``), and training
+and evaluation read only that. A bundle keeps its historical partitions; a JSONL
+file gets an explicit, reproducible evaluation split or refuses to load.
+
+A partition with zero tasks is reported as ``not_evaluated``. It is never a pass.
+"""
 
 import argparse
-import collections
 import datetime
 import hashlib
 import json
 import math
 import random
-import re
 import statistics
+import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-FIELDS = ["required_methods", "optional_methods", "irrelevant_methods", "uncertain_methods"]
-REVISION = "94a38b7d5f879172ae0d47c8dc95347420270c19"
+from nyx_dataset import DatasetError, SplitOptions, load_sources  # noqa: E402
+from nyx_dataset.diagnostics import method_content_hashes, method_set_hash  # noqa: E402
+from nyx_dataset import split as dataset_split  # noqa: E402
 
 
 def event(kind, **values):
     print("NYX_EVENT " + json.dumps({"type": kind, **values}, separators=(",", ":")), flush=True)
 
 
-def load_bundle(root):
-    required = ["reviewed.jsonl", "methods.json", "split.json", "review-log.json"]
-    missing = [name for name in required if not (root / name).is_file()]
-    if missing:
-        raise ValueError(f"Dataset bundle {root} is missing: {', '.join(missing)}")
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
-    manifest = json.loads((root / "split.json").read_text(encoding="utf-8"))
-    methods = json.loads((root / "methods.json").read_text(encoding="utf-8"))
-    rows = [
-        json.loads(line)
-        for line in (root / "reviewed.jsonl").read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    held = set(manifest["permanent_holdout"])
-    assignment = manifest["assignments"]
-    if manifest["revision"] != REVISION or len(held) != 32 or held & set(methods):
-        raise ValueError(f"Holdout manifest mismatch in {root}")
-    if len({row["task_id"] for row in rows}) != len(rows) or set(assignment) != {
-        row["task_id"] for row in rows
-    }:
-        raise ValueError(f"Task ID mismatch in {root}")
-    if len({row["task"] for row in rows}) != len(rows):
-        raise ValueError(f"Exact task duplicates in {root}")
-    if any(re.search(r"\b(?:SUB-\d{3}-\d{2}|DOM-\d{3})\b", text) for text in methods.values()):
-        raise ValueError(f"Method identifier in model text in {root}")
 
-    parts = collections.defaultdict(list)
-    for row in rows:
-        flat = [method for field in FIELDS for method in row[field]]
-        part = assignment[row["task_id"]]
-        if (
-            row["source_revision"] != REVISION
-            or len(flat) != len(set(flat))
-            or set(flat) & held
-            or not set(row["hard_negative_methods"]) <= set(row["irrelevant_methods"])
-        ):
-            raise ValueError("Invalid labels: " + row["task_id"])
-        if bool(row["required_methods"]) != (row["routing_status"] == "IN_SCOPE"):
-            raise ValueError("Routing mismatch: " + row["task_id"])
-        if part not in (
-            "train",
-            "regression",
-            "new_holdout",
-            "expanded_holdout",
-            "related_holdout",
-            "quarantine",
-        ):
-            raise ValueError("Unknown partition")
-        if part != "quarantine" and not set(flat) <= set(methods):
-            raise ValueError("Missing method representation")
-        if part == "train" and row["routing_status"] not in ("IN_SCOPE", "GENERAL"):
-            raise ValueError("Quarantined route in training")
-        if row.get("anchor_method") and row["anchor_method"] not in row["required_methods"]:
-            raise ValueError("Invalid anchor: " + row["task_id"])
-        if re.search(r"\b(?:SUB-\d{3}-\d{2}|DOM-\d{3})\b", row["task"]):
-            raise ValueError("Method identifier in task: " + row["task_id"])
-        parts[part].append(row)
+def report_dataset(dataset):
+    described = dataset.describe()
+    event("dataset", dataset=described)
+    event("diagnostics", diagnostics=described["diagnostics"])
+    evaluation = described["evaluation"]
+    print("EVALUATION_STATUS: " + evaluation["status"], flush=True)
+    for name, part in sorted(described["partitions"].items()):
+        print(f"PARTITION: {name} {part['kind']} {part['tasks']}", flush=True)
+    return described
 
-    counts = {
-        key: {
-            "tasks": len(values),
-            "positive": sum(len(row["required_methods"]) for row in values),
-            "negative": sum(len(row["irrelevant_methods"]) for row in values),
+
+def split_evidence(dataset):
+    """What the checkpoint records about the split it used."""
+
+    evidence = []
+    for source in dataset.sources:
+        record = source.split
+        if not record:
+            continue
+        item = {
+            "dataset": source.path,
+            "schema": record.get("schema"),
+            "seed": record.get("seed"),
+            "strategy": record.get("strategy"),
+            "group_field": record.get("group_field"),
+            "parameters": record.get("parameters"),
+            "generated": bool(record.get("generated")),
+            "source": record.get("source"),
+            "partition_counts": {},
         }
-        for key, values in parts.items()
-    }
-    if counts != manifest["counts"]:
-        raise ValueError(f"Partition count mismatch in {root}")
-    groups = collections.defaultdict(set)
-    if set(manifest["groups"]) != set(assignment):
-        raise ValueError(f"Group assignment mismatch in {root}")
-    for task_id, group in manifest["groups"].items():
-        groups[group].add(assignment[task_id])
-    if any("train" in partitions and len(partitions) > 1 for partitions in groups.values()):
-        raise ValueError(f"Group leakage in {root}")
-    return methods, parts, required
+        assignments = record.get("assignments")
+        if isinstance(assignments, dict):
+            for partition in assignments.values():
+                name = str(partition)
+                item["partition_counts"][name] = item["partition_counts"].get(name, 0) + 1
+        }
+        path = record.get("source") or (source.path + ".split.json")
+        if path and Path(path).is_file():
+            item["split_file"] = path
+            item["split_file_sha256"] = digest(Path(path))
+        evidence.append(item)
+    return evidence
 
 
-def load_template_file(path):
-    rows = [
-        json.loads(line)
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    if not rows:
-        raise ValueError(f"Training dataset {path} is empty")
+def persist_generated_splits(dataset, dry_run=False):
+    """Write the generated assignment beside its dataset so later runs reuse it."""
 
-    methods = {}
-    parts = collections.defaultdict(list)
-    seen = set()
-    for raw in rows:
-        if raw.get("schema") != "nyx.training.example.v1":
-            raise ValueError(f"Unsupported JSONL schema in {path}")
-        task_id = str(raw.get("id", "")).strip()
-        request = str(raw.get("request", "")).strip()
-        context = str(raw.get("context", "")).strip()
-        if not task_id or not request or task_id in seen:
-            raise ValueError(f"Invalid or duplicate training example id in {path}")
-        seen.add(task_id)
-
-        candidates = raw.get("candidate_methods")
-        required = raw.get("required_method_ids")
-        optional = raw.get("optional_method_ids")
-        if not isinstance(candidates, list) or not isinstance(required, list) or not isinstance(optional, list):
-            raise ValueError(f"Invalid training example structure: {task_id}")
-
-        candidate_ids = []
-        for candidate in candidates:
-            if not isinstance(candidate, dict):
-                raise ValueError(f"Invalid candidate method in {task_id}")
-            method_id = str(candidate.get("id", "")).strip()
-            title = str(candidate.get("title", "")).strip()
-            if not method_id or not title:
-                raise ValueError(f"Candidate method missing id/title in {task_id}")
-            candidate_ids.append(method_id)
-            previous = methods.get(method_id)
-            if previous and previous != title:
-                raise ValueError(f"Conflicting title for {method_id} in {path}")
-            methods[method_id] = title
-
-        required = [str(item).strip() for item in required]
-        optional = [str(item).strip() for item in optional]
-        if any(not item for item in required + optional):
-            raise ValueError(f"Empty method id in {task_id}")
-        if not set(required + optional) <= set(candidate_ids):
-            raise ValueError(f"Required/optional method missing from candidates in {task_id}")
-        if raw.get("abstain") is True and required:
-            raise ValueError(f"Abstain example has required methods: {task_id}")
-
-        irrelevant = [
-            method_id for method_id in candidate_ids
-            if method_id not in set(required) | set(optional)
-        ]
-        task = request if not context else f"{context}\n\n{request}"
-        parts["train"].append(
+    written = []
+    for source in dataset.sources:
+        record = source.split
+        if not record or not record.get("generated") or record.get("source"):
+            continue
+        target = Path(source.path + ".split.json")
+        if not dry_run:
+            target.write_text(dataset_split.dump(record), encoding="utf-8")
+        written.append(
             {
-                "task_id": task_id,
-                "task": task,
-                "required_methods": required,
-                "optional_methods": optional,
-                "irrelevant_methods": irrelevant,
-                "uncertain_methods": [],
+                "path": str(target),
+                "written": not dry_run,
+                "sha256": digest(target) if target.is_file() else None,
+                "groups": record.get("groups"),
+                "records": record.get("records"),
             }
         )
-
-    return methods, parts, {
-        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-    }
-
-
-def load_sources(paths, canonical_methods=None, canonical_methods_hash=None):
-    combined = collections.defaultdict(list)
-    methods = {}
-    seen = set()
-    hashes = {}
-
-    for path in paths:
-        if path.is_dir():
-            source_methods, parts, files = load_bundle(path)
-            source_hashes = {
-                name: hashlib.sha256((path / name).read_bytes()).hexdigest() for name in files
-            }
-        elif path.is_file() and path.suffix.lower() == ".jsonl":
-            source_methods, parts, source_hashes = load_template_file(path)
-        else:
-            raise ValueError(f"Training source must be a dataset bundle directory or JSONL file: {path}")
-
-        if canonical_methods is not None:
-            missing = set(source_methods) - set(canonical_methods)
-            if missing and path.is_dir():
-                raise ValueError(f"Methods missing from canonical representations: {sorted(missing)}")
-            if missing:
-                labelled = {
-                    row["task_id"]: sorted(
-                        (
-                            set(row["required_methods"])
-                            | set(row["optional_methods"])
-                        )
-                        & missing
-                    )
-                    for rows in parts.values()
-                    for row in rows
-                    if (
-                        set(row["required_methods"])
-                        | set(row["optional_methods"])
-                    )
-                    & missing
-                }
-                if labelled:
-                    raise ValueError(
-                        "Required/optional labels are absent from the cognitive evaluator catalog: "
-                        + json.dumps(labelled, sort_keys=True)
-                    )
-                for rows in parts.values():
-                    for row in rows:
-                        row["irrelevant_methods"] = [
-                            method_id
-                            for method_id in row["irrelevant_methods"]
-                            if method_id in canonical_methods
-                        ]
-                        row["uncertain_methods"] = [
-                            method_id
-                            for method_id in row["uncertain_methods"]
-                            if method_id in canonical_methods
-                        ]
-                event(
-                    "warning",
-                    message=(
-                        "Ignored candidate-only method IDs absent from the cognitive evaluator: "
-                        + ", ".join(sorted(missing))
-                    ),
-                )
-            source_methods = {
-                method_id: canonical_methods[method_id]
-                for method_id in source_methods
-                if method_id in canonical_methods
-            }
-            source_hashes["methods.json"] = canonical_methods_hash
-        elif path.is_file():
-            raise ValueError("JSONL training requires --methods-file")
-
-        for method_id, text in source_methods.items():
-            current = methods.get(method_id)
-            if current is None or len(text) > len(current):
-                methods[method_id] = text
-
-        for rows in parts.values():
-            ids = {row["task_id"] for row in rows}
-            if ids & seen:
-                raise ValueError("Training sources contain duplicate task IDs")
-            seen |= ids
-        for key, rows in parts.items():
-            combined[key].extend(rows)
-
-        hashes[str(path)] = source_hashes
-
-    return methods, combined, hashes
+    return written
 
 
 def main():
@@ -274,6 +115,13 @@ def main():
     parser.add_argument("--warmup-ratio", type=float, default=0.0)
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--split-generate", action="store_true")
+    parser.add_argument("--split-regenerate", action="store_true")
+    parser.add_argument("--split-dry-run", action="store_true")
+    parser.add_argument("--split-seed", type=int, default=42)
+    parser.add_argument("--split-ratio", type=float, default=0.20)
+    parser.add_argument("--split-group", choices=("group", "record"), default="group")
+    parser.add_argument("--split-file", type=Path)
     args = parser.parse_args()
 
     if args.epochs < 1 or args.batch_size < 1 or args.max_steps < 0:
@@ -282,6 +130,8 @@ def main():
         raise ValueError("Invalid learning rate or warmup ratio")
     if not 0 <= args.weight_decay <= 1:
         raise ValueError("Invalid weight decay")
+    if not 0 < args.split_ratio < 1:
+        raise ValueError("Invalid split ratio")
 
     roots = [path.resolve() for path in args.data]
     canonical_methods = None
@@ -290,19 +140,61 @@ def main():
         methods_raw = args.methods_file.resolve(strict=True).read_bytes()
         canonical_methods = json.loads(methods_raw.decode("utf-8-sig"))
         canonical_methods_hash = hashlib.sha256(methods_raw).hexdigest()
-    methods, parts, data_hashes = load_sources(
-        roots, canonical_methods, canonical_methods_hash
+
+    options = SplitOptions(
+        generate=args.split_generate,
+        regenerate=args.split_regenerate,
+        seed=args.split_seed,
+        ratio=args.split_ratio,
+        strategy=args.split_group,
+        split_file=args.split_file.resolve() if args.split_file else None,
     )
+    try:
+        dataset = load_sources(
+            roots, options, canonical_methods, canonical_methods_hash
+        )
+    except DatasetError as error:
+        print("STRUCTURE: FAIL", flush=True)
+        print("ERROR: " + str(error), flush=True)
+        raise SystemExit(1) from error
+
+    described = report_dataset(dataset)
+    train = dataset.partitions.get("train")
+    if train is None or not train.examples:
+        print("STRUCTURE: FAIL", flush=True)
+        raise ValueError("Training sources produced no train partition")
     pairs = [
-        (row["task"], methods[method], float(label))
-        for row in parts["train"]
-        for field, label in (("required_methods", 1), ("irrelevant_methods", 0))
-        for method in row[field]
+        (example.task, dataset.methods[method].content, float(label))
+        for example in train.examples
+        for field, label in (("required", 1), ("irrelevant", 0))
+        for method in getattr(example, field)
+        if method in dataset.methods
     ]
     if not pairs:
+        print("STRUCTURE: FAIL", flush=True)
         raise ValueError("Training sources produced no positive/negative scoring pairs")
     print("STRUCTURE: PASS", flush=True)
     print("TRAIN_PAIRS:", len(pairs), flush=True)
+    # --check-only is a preview: it never writes. A generated split is reported, not
+    # persisted, so a structural check cannot change the dataset directory.
+    dry_run = args.check_only or args.split_dry_run
+    written = persist_generated_splits(dataset, dry_run=dry_run)
+    for item in written:
+        if item["written"]:
+            event("split", paths=[item["path"]], sha256=item["sha256"])
+        print(
+            "SPLIT: "
+            + json.dumps(
+                {
+                    "path": item["path"],
+                    "written": item["written"],
+                    "groups": item["groups"],
+                    "records": item["records"],
+                },
+                separators=(",", ":"),
+            ),
+            flush=True,
+        )
     if args.check_only:
         return
 
@@ -324,13 +216,13 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(
         str(base), local_files_only=True, fix_mistral_regex=True
     )
+    evaluation_parts = [part.name for part in dataset.evaluation_partitions()]
     lengths = [
-        len(tokenizer(row["task"], methods[method], truncation=False)["input_ids"])
-        for key in ("train", "regression", "new_holdout", "expanded_holdout", "related_holdout")
-        for row in parts[key]
-        for field in ("required_methods", "irrelevant_methods")
-        for method in row[field]
-    ]
+        len(tokenizer(example.task, dataset.methods[method].content, truncation=False)["input_ids"])
+        for example in dataset.scorable_examples()
+        for field in ("required", "irrelevant")
+        for method in getattr(example, field)
+        if method in dataset.methods     ]
     if not lengths or max(lengths) > 320:
         raise RuntimeError("Pair length exceeds tested limit or no scored pairs exist")
     model = AutoModelForSequenceClassification.from_pretrained(
@@ -354,15 +246,18 @@ def main():
         recall = []
         negatives = []
         with torch.inference_mode():
-            for row in rows:
-                positive = row["required_methods"]
-                negative = row["irrelevant_methods"]
-                identifiers = positive + negative
+            for example in rows:
+                positive = example.required
+                negative = example.irrelevant
+                identifiers = [method for method in positive + negative if method in dataset.methods]
                 if not identifiers:
                     continue
                 scores = []
                 for offset in range(0, len(identifiers), 2):
-                    batch = [(row["task"], methods[item]) for item in identifiers[offset : offset + 2]]
+                    batch = [
+                        (example.task, dataset.methods[method].content)
+                        for method in identifiers[offset : offset + 2]
+                    ]
                     scores.extend(model(**encode(batch)).logits.flatten().cpu().tolist())
                 mapped = dict(zip(identifiers, scores))
                 if positive and negative:
@@ -379,6 +274,7 @@ def main():
                     negatives.append(max(scores))
         return {
             "tasks": len(rows),
+            "status": "evaluated" if rows else "not_evaluated",
             "positive_tasks_scored": len(top),
             "pairwise_comparisons": comparisons,
             "pairwise_accuracy": wins / comparisons if comparisons else None,
@@ -388,10 +284,15 @@ def main():
             "mean_max_negative_logit": statistics.mean(negatives) if negatives else None,
         }
 
-    evaluation_parts = ("regression", "new_holdout", "expanded_holdout", "related_holdout")
     started = time.perf_counter()
-    baseline = {key: evaluate(parts[key]) for key in evaluation_parts}
-    event("metrics", metrics={"baseline": baseline})
+    baseline = {key: evaluate(dataset.partitions[key].examples) for key in evaluation_parts}
+    event(
+        "metrics",
+        metrics={
+            "baseline": baseline,
+            "evaluation": dataset.evaluation_status(),
+        },
+    )
 
     model.train()
     torch.cuda.reset_peak_memory_stats()
@@ -476,8 +377,15 @@ def main():
         "min_free_MiB": minimum_free,
     }
     model.eval()
-    after = {key: evaluate(parts[key]) for key in evaluation_parts}
-    event("metrics", metrics={"training": training, "after": after})
+    after = {key: evaluate(dataset.partitions[key].examples) for key in evaluation_parts}
+    event(
+        "metrics",
+        metrics={
+            "training": training,
+            "after": after,
+            "evaluation": dataset.evaluation_status(),
+        },
+    )
 
     destination.mkdir(parents=True, exist_ok=True)
     run_id = "inclusive-" + datetime.datetime.now(datetime.timezone.utc).strftime(
@@ -489,13 +397,18 @@ def main():
     model.cpu()
     model.save_pretrained(str(temporary), safe_serialization=True)
     tokenizer.save_pretrained(str(temporary))
+    base_metrics = base / "metrics.json"
     metrics = {
         "status": "EXPERIMENTAL_NOT_PROMOTED",
         "baseline": baseline,
         "after": after,
+        "evaluation": dataset.evaluation_status(),
         "training": training,
         "runtime_seconds": time.perf_counter() - started,
         "model_source": str(base),
+        "model_source_metadata": (
+            {"metrics.json": digest(base_metrics)} if base_metrics.is_file() else None
+        ),
         "config": {
             "model": str(base),
             "output": str(destination),
@@ -507,10 +420,33 @@ def main():
             "seed": args.seed,
             "warmup_ratio": args.warmup_ratio,
             "weight_decay": args.weight_decay,
+            "split": options.describe(),
+        },
+        "dataset": {
+            "partitions": described["partitions"],
+            "evaluation": described["evaluation"],
+            "sources": described["sources"],
+            "split": split_evidence(dataset),
+            "diagnostics": described["diagnostics"],
+            "method_set_hash": method_set_hash(
+                {method_id: reference.content or reference.label
+                 for method_id, reference in dataset.methods.items()}
+            ),
+            "catalog_methods": len(dataset.methods),
+            "method_content_hashes": method_content_hashes(
+                {
+                    method_id: reference.content or reference.label
+                    for method_id, reference in dataset.methods.items()
+                }
+            ),
         },
         "data_hashes": {
-            "methods.json": next(iter(data_hashes.values()))["methods.json"],
-            "bundles": data_hashes,
+            "methods.json": canonical_methods_hash,
+            "bundles": {
+                source.path: source.files
+                for source in dataset.sources
+                if source.format in ("bundle", "jsonl")
+            },
         },
     }
     (temporary / "metrics.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")

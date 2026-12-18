@@ -4,9 +4,9 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 
 const LOG_LIMIT = 1000;
 
-/** @typedef {{ batchSize: number, epochs: number, learningRate: number, maxSteps: number, seed: number, warmupRatio: number, weightDecay: number }} TrainingHyperparameters */
+/** @typedef {{ allowGeneratedSplit: boolean, batchSize: number, epochs: number, learningRate: number, maxSteps: number, seed: number, splitSeed: number, validationSplit: number, warmupRatio: number, weightDecay: number }} TrainingHyperparameters */
 /** @typedef {{ baseCheckpointPath: string, datasetPaths: string[], hyperparameters: TrainingHyperparameters, jobId: string, outputDirectory: string }} TrainingRequest */
-/** @typedef {{ checkpoint: string | null, elapsedSeconds: number, error: string | null, finishedAt: string | null, jobId: string | null, logs: Array<{ at: string, line: string, source: string }>, metrics: Record<string, unknown>, processId: number | null, progress: { epoch: number, epochs: number, loss: number | null, step: number, steps: number }, startedAt: string | null, status: string, telemetry: Record<string, number> }} TrainingState */
+/** @typedef {{ checkpoint: string | null, dataset: Record<string, any> | null, diagnostics: Array<Record<string, any>>, elapsedSeconds: number, error: string | null, finishedAt: string | null, jobId: string | null, logs: Array<{ at: string, line: string, source: string }>, metrics: Record<string, unknown>, processId: number | null, progress: { epoch: number, epochs: number, loss: number | null, step: number, steps: number }, splits: string[], startedAt: string | null, status: string, telemetry: Record<string, number> }} TrainingState */
 
 function inside(/** @type {string} */ parent, /** @type {string} */ child) {
 	const path = relative(parent, child);
@@ -65,11 +65,20 @@ export function validateTrainingRequest(/** @type {any} */ value) {
 		baseCheckpointPath,
 		datasetPaths,
 		hyperparameters: {
+			allowGeneratedSplit: hyperparameters.allowGeneratedSplit === true,
 			batchSize: number(hyperparameters.batchSize, 'batch size', 1, 4096, true),
 			epochs: number(hyperparameters.epochs, 'epochs', 1, 10000, true),
 			learningRate: number(hyperparameters.learningRate, 'learning rate', Number.MIN_VALUE, 1),
 			maxSteps: number(hyperparameters.maxSteps, 'maximum steps', 0, 1_000_000_000, true),
 			seed: number(hyperparameters.seed, 'seed', 0, 2_147_483_647, true),
+			splitSeed: number(
+				hyperparameters.splitSeed ?? hyperparameters.seed,
+				'split seed',
+				0,
+				2_147_483_647,
+				true
+			),
+			validationSplit: number(hyperparameters.validationSplit ?? 0, 'validation split', 0, 0.5),
 			warmupRatio: number(hyperparameters.warmupRatio, 'warmup ratio', 0, 1),
 			weightDecay: number(hyperparameters.weightDecay, 'weight decay', 0, 1)
 		},
@@ -110,16 +119,37 @@ function argsFor(
 	];
 	if (methodsFile) args.push('--methods-file', methodsFile);
 
+	// A JSONL dataset without its own split is refused by the trainer unless the
+	// run authorises a seeded one; the seed is always sent so a rerun reproduces it.
+	args.push('--split-seed', String(h.splitSeed));
+
+	// A non-zero validation split is itself the operator's authorisation to generate.
+	if (h.allowGeneratedSplit || h.validationSplit > 0) {
+		args.push('--split-generate');
+		args.push('--split-ratio', String(h.validationSplit > 0 ? h.validationSplit : 0.1));
+	}
+
 	for (const path of request.datasetPaths) args.push('--data', path);
 
 	return args;
+}
+
+function previewArgs(
+	/** @type {string} */ trainer,
+	/** @type {string | undefined} */ methodsFile,
+	/** @type {TrainingRequest} */ request
+) {
+	return [...argsFor(trainer, methodsFile, request), '--check-only', '--split-dry-run'];
 }
 
 /** @returns {TrainingState} */
 function publicState(/** @type {TrainingState} */ state) {
 	return {
 		...state,
+		dataset: state.dataset ?? null,
+		diagnostics: state.diagnostics ?? [],
 		processId: state.processId ?? null,
+		splits: state.splits ?? [],
 		telemetry: {
 			...state.telemetry,
 			ramFreeBytes: freemem(),
@@ -141,6 +171,8 @@ export function createNyxTrainingManager(
 	/** @type {TrainingState} */
 	let state = {
 		checkpoint: null,
+		dataset: null,
+		diagnostics: [],
 		elapsedSeconds: 0,
 		error: null,
 		finishedAt: null,
@@ -149,6 +181,7 @@ export function createNyxTrainingManager(
 		metrics: {},
 		processId: null,
 		progress: { epoch: 0, epochs: 0, loss: null, step: 0, steps: 0 },
+		splits: [],
 		startedAt: null,
 		status: 'idle',
 		telemetry: {}
@@ -175,6 +208,13 @@ export function createNyxTrainingManager(
 
 					if (event.type === 'checkpoint' && typeof event.path === 'string')
 						state.checkpoint = event.path;
+
+					if (event.type === 'dataset' && event.dataset) state.dataset = event.dataset;
+
+					if (event.type === 'diagnostics' && Array.isArray(event.diagnostics))
+						state.diagnostics = event.diagnostics;
+
+					if (event.type === 'split' && Array.isArray(event.paths)) state.splits = event.paths;
 				} catch {
 					// Keep malformed event lines visible as ordinary trainer output.
 				}
@@ -197,6 +237,8 @@ export function createNyxTrainingManager(
 		cancelled = false;
 		state = {
 			checkpoint: null,
+			dataset: null,
+			diagnostics: [],
 			elapsedSeconds: 0,
 			error: null,
 			finishedAt: null,
@@ -205,6 +247,7 @@ export function createNyxTrainingManager(
 			metrics: {},
 			processId: null,
 			progress: { epoch: 0, epochs: request.hyperparameters.epochs, loss: null, step: 0, steps: 0 },
+			splits: [],
 			startedAt: new Date().toISOString(),
 			status: 'running',
 			telemetry: {}
@@ -243,6 +286,62 @@ export function createNyxTrainingManager(
 		return status();
 	}
 
+	/**
+	 * Read the dataset summary a run would use, without training and without
+	 * writing anything. The panel shows the holdout numbers before training.
+	 * @param {unknown} value
+	 * @returns {Promise<{ dataset: Record<string, any> | null, error: string | null, ok: boolean }>}
+	 */
+	function preview(value) {
+		let request;
+
+		try {
+			request = validateTrainingRequest(value);
+		} catch (error) {
+			return Promise.resolve({
+				dataset: null,
+				error: error instanceof Error ? error.message : String(error),
+				ok: false
+			});
+		}
+
+		return new Promise((resolve) => {
+			const process = spawn(python, previewArgs(trainer, methodsFile, request), {
+				cwd: dirname(trainer),
+				stdio: ['ignore', 'pipe', 'pipe'],
+				windowsHide: true
+			});
+			let output = '';
+			let failure = '';
+
+			process.stdout?.on('data', (chunk) => (output += String(chunk)));
+			process.stderr?.on('data', (chunk) => (failure += String(chunk)));
+			process.on('error', (error) => resolve({ dataset: null, error: error.message, ok: false }));
+			process.on('close', (code) => {
+				let dataset = null;
+
+				for (const line of output.split(/\r?\n/)) {
+					if (!line.startsWith('NYX_EVENT ')) continue;
+
+					try {
+						const event = JSON.parse(line.slice(10));
+
+						if (event.type === 'dataset' && event.dataset) dataset = event.dataset;
+					} catch {
+						// Keep an unparsable event visible as ordinary output below.
+					}
+				}
+
+				const message = [failure, output].filter(Boolean).join('\n').trim();
+				resolve({
+					dataset,
+					error: code === 0 && dataset ? null : message.split(/\r?\n/).slice(-4).join('\n'),
+					ok: code === 0 && Boolean(dataset)
+				});
+			});
+		});
+	}
+
 	function cancel() {
 		if (!child) throw new Error('No training process is running.');
 
@@ -261,5 +360,5 @@ export function createNyxTrainingManager(
 		return status();
 	}
 
-	return { cancel, start, status };
+	return { cancel, preview, start, status };
 }

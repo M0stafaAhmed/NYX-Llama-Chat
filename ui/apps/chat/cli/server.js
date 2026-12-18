@@ -383,6 +383,18 @@ export function createChatServer({
 			return;
 		}
 
+		if (pathname === `${NYX_TRAINING_PATH}/preview` && req.method === 'POST') {
+			if (!trainingManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
+
+			try {
+				sendJson(res, 200, await trainingManager.preview(await readJson(req)));
+			} catch (error) {
+				sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
+			}
+
+			return;
+		}
+
 		if (pathname === `${NYX_TRAINING_PATH}/start` && req.method === 'POST') {
 			if (!trainingManager || !isLoopback(req)) return sendError(res, 404, 'Not Found');
 

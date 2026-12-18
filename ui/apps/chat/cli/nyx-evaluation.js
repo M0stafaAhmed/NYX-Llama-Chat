@@ -10,6 +10,10 @@ function checkpoint(/** @type {unknown} */ value, /** @type {string} */ name) {
 	return resolve(value.trim());
 }
 
+function cases(/** @type {any} */ report) {
+	return Array.isArray(report?.cases) ? report.cases : [];
+}
+
 function passed(/** @type {any} */ report) {
 	return Array.isArray(report?.cases)
 		? report.cases.filter((/** @type {any} */ item) => item?.relevance_check === 'PASS').length
@@ -39,19 +43,36 @@ function comparison(
 			baselineCases.get(name)?.relevance_check === 'PASS' &&
 			candidateCases.get(name)?.relevance_check !== 'PASS'
 	);
+	const measured = cases(candidate).length > 0;
+	const evaluation = {
+		candidate_tasks: cases(candidate).length,
+		baseline_tasks: cases(baseline).length,
+		status: measured ? 'evaluated' : 'not_evaluated',
+		training_evaluation: candidate?.contract?.training_evaluation ?? null,
+		baseline_training_evaluation: baseline?.contract?.training_evaluation ?? null
+	};
+
 	return {
 		baseline,
 		baseline_checkpoint: baselinePath,
 		candidate,
 		candidate_checkpoint: candidatePath,
+		contract: candidate?.contract ?? null,
 		delta: {
 			improved_cases: improved,
 			regressed_cases: regressed,
 			relevance_passed: passed(candidate) - passed(baseline)
 		},
-		quality_status: candidate.quality_status ?? 'NOT_EVALUATED',
+		diagnostics: candidate?.contract?.diagnostics ?? [],
+		evaluation,
+		quality_status: measured ? (candidate.quality_status ?? 'NOT_EVALUATED') : 'NOT_EVALUATED',
 		schema: 'nyx.cognitive.comparison.v1',
-		status: candidate.status === 'PASS' && regressed.length === 0 ? 'PASS' : 'FAIL'
+		// An evaluation that scored no task is not a pass, whatever the evaluator returned.
+		status: !measured
+			? 'NOT_EVALUATED'
+			: candidate.status === 'PASS' && regressed.length === 0
+				? 'PASS'
+				: 'FAIL'
 	};
 }
 
