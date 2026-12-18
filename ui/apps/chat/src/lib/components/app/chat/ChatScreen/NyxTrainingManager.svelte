@@ -21,6 +21,7 @@
 	import {
 		cancelNyxTraining,
 		getNyxTrainingStatus,
+		previewNyxTraining,
 		startNyxTraining
 	} from '#lib/services/nyx-training.service.ts';
 	import { nyxCognitiveStore, nyxTrainingStore } from '#lib/stores/index.ts';
@@ -51,6 +52,8 @@
 	let manifestInput = $state<HTMLInputElement>();
 	let notice = $state('');
 	let outputPath = $state('');
+	let previewBusy = $state(false);
+	let previewLine = $state('');
 	let selectedDatasetIds = $state<string[]>([]);
 	let runtime = $state<NyxTrainingRuntimeState | null>(null);
 	let runtimeBusy = $state(false);
@@ -230,6 +233,50 @@
 			showError(cause, 'Unable to start training.');
 		} finally {
 			runtimeBusy = false;
+		}
+	}
+
+	async function previewSplit(): Promise<void> {
+		const job = createJob();
+		const checkpoint = nyxCognitiveStore.config.checkpoints.find(
+			({ id }) => id === job.baseCheckpointId
+		);
+		const datasets = selectedDatasetIds.map((id) =>
+			nyxTrainingStore.config.datasets.find((dataset) => dataset.id === id)
+		);
+
+		try {
+			if (!checkpoint) throw new Error('Select a base decision checkpoint.');
+			if (datasets.some((dataset) => !dataset))
+				throw new Error('A selected dataset no longer exists.');
+
+			previewBusy = true;
+			const preview = await previewNyxTraining({
+				baseCheckpointPath: checkpoint.path,
+				datasetPaths: datasets.map((dataset) => dataset!.path),
+				hyperparameters: job.hyperparameters,
+				jobId: job.id,
+				outputDirectory: job.outputPath || checkpoint.path
+			});
+
+			if (!preview.ok || !preview.dataset) throw new Error(preview.error ?? 'Unable to read the split.');
+
+			const evaluation = preview.dataset.evaluation;
+			const parts = evaluation.partitions ?? {};
+			const names = Object.keys(parts).filter((name) => parts[name].status === 'evaluated');
+			const tasks = names.reduce((total, name) => total + parts[name].tasks, 0);
+			const ratio = Math.round(job.hyperparameters.validationSplit * 100);
+
+			previewLine =
+				evaluation.status === 'not_evaluated'
+					? 'Holdout: none - no evaluation partition; training would not be evaluated.'
+					: `Holdout: ${ratio > 0 ? `${ratio}% - ` : ''}${names.length} partition(s) / ${tasks} record(s)`;
+			error = '';
+		} catch (cause) {
+			previewLine = '';
+			showError(cause, 'Unable to preview the evaluation split.');
+		} finally {
+			previewBusy = false;
 		}
 	}
 
@@ -541,10 +588,9 @@
 				</label>
 
 				<label class="text-xs font-medium text-muted-foreground">
-					Validation split (bundle-defined)
+					Holdout ratio (JSONL; 0 = bundle-defined)
 					<Input
 						class="mt-1"
-						disabled
 						max="0.5"
 						min="0"
 						oninput={(event) =>
@@ -608,9 +654,17 @@
 				{selectedDatasetIds.length} dataset(s) selected from the registry.
 			</p>
 
+			{#if previewLine}
+				<p class="mt-1 text-xs text-muted-foreground">{previewLine}</p>
+			{/if}
+
 			<div class="mt-3 flex flex-wrap gap-2">
 				<Button onclick={addJob} size="sm" variant="outline">
 					<Plus class="size-icon-sm" /> Save draft
+				</Button>
+
+				<Button disabled={previewBusy || runtimeBusy} onclick={previewSplit} size="sm" variant="outline">
+					<FlaskConical class="size-icon-sm" /> Preview holdout
 				</Button>
 
 				<Button

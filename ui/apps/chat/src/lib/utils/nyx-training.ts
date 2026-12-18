@@ -86,11 +86,13 @@ function parseMetrics(value: unknown): Record<string, number> {
 
 export function createDefaultNyxTrainingHyperparameters(): NyxTrainingHyperparameters {
 	return {
+		allowGeneratedSplit: false,
 		batchSize: 8,
 		epochs: 3,
 		learningRate: 0.00002,
 		maxSteps: 0,
 		seed: 42,
+		splitSeed: 42,
 		validationSplit: 0,
 		warmupRatio: 0.03,
 		weightDecay: 0.01
@@ -177,11 +179,18 @@ export function parseNyxTrainingHyperparameters(value: unknown): NyxTrainingHype
 		throw new Error('Learning rate must be greater than 0 and at most 1.');
 
 	return {
+		allowGeneratedSplit: hyperparameters.allowGeneratedSplit === true,
 		batchSize: integer(hyperparameters.batchSize, 'Batch size', 1, 4096),
 		epochs: integer(hyperparameters.epochs, 'Epochs', 1, 10_000),
 		learningRate,
 		maxSteps: integer(hyperparameters.maxSteps, 'Maximum steps', 0, 1_000_000_000),
 		seed: integer(hyperparameters.seed, 'Seed', 0, 2_147_483_647),
+		splitSeed: integer(
+			hyperparameters.splitSeed ?? hyperparameters.seed,
+			'Split seed',
+			0,
+			2_147_483_647
+		),
 		validationSplit: range(hyperparameters.validationSplit, 'Validation split', 0, 0.5),
 		warmupRatio: range(hyperparameters.warmupRatio, 'Warmup ratio', 0, 1),
 		weightDecay: range(hyperparameters.weightDecay, 'Weight decay', 0, 1)
