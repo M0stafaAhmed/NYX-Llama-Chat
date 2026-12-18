@@ -62,10 +62,13 @@ def split_evidence(dataset):
             "parameters": record.get("parameters"),
             "generated": bool(record.get("generated")),
             "source": record.get("source"),
-            "partition_counts": {
-                name: counts["tasks"]
-                for name, counts in dataset.partition_counts().items()
-            },
+            "partition_counts": {},
+        }
+        assignments = record.get("assignments")
+        if isinstance(assignments, dict):
+            for partition in assignments.values():
+                name = str(partition)
+                item["partition_counts"][name] = item["partition_counts"].get(name, 0) + 1
         }
         path = record.get("source") or (source.path + ".split.json")
         if path and Path(path).is_file():

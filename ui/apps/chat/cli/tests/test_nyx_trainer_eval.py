@@ -222,6 +222,40 @@ class TrainerContract(unittest.TestCase):
         self.assertIn("limited_confidence", split["groups"])
 
 
+    def test_split_evidence_is_source_local_for_multiple_datasets(self):
+        source_a = fixtures.write_jsonl(
+            self.root / "a.jsonl",
+            [
+                fixtures.jsonl_row(
+                    f"a-{index}",
+                    partition="train" if index < 8 else "holdout",
+                )
+                for index in range(10)
+            ],
+        )
+        source_b = fixtures.write_jsonl(
+            self.root / "b.jsonl",
+            [
+                fixtures.jsonl_row(
+                    f"b-{index}",
+                    partition="train" if index < 4 else "holdout",
+                )
+                for index in range(5)
+            ],
+        )
+
+        dataset = load_sources([source_a, source_b])
+        evidence = trainer_module().split_evidence(dataset)
+        by_dataset = {item["dataset"]: item["partition_counts"] for item in evidence}
+
+        self.assertEqual(by_dataset[str(source_a.resolve())], {"train": 8, "holdout": 2})
+        self.assertEqual(by_dataset[str(source_b.resolve())], {"train": 4, "holdout": 1})
+        self.assertEqual(
+            {name: counts["tasks"] for name, counts in dataset.partition_counts().items()},
+            {"holdout": 3, "train": 12},
+        )
+
+
 FAKE_EVALUATOR = '''
 import json
 import os
