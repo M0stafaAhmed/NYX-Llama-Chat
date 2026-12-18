@@ -69,7 +69,6 @@ def split_evidence(dataset):
             for partition in assignments.values():
                 name = str(partition)
                 item["partition_counts"][name] = item["partition_counts"].get(name, 0) + 1
-        }
         path = record.get("source") or (source.path + ".split.json")
         if path and Path(path).is_file():
             item["split_file"] = path
