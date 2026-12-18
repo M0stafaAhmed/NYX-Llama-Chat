@@ -1,0 +1,31 @@
+name: NYX V3 Verification
+
+on:
+  push:
+    branches:
+      - nyx-v3-verify
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui/apps/chat
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python dataset tests
+        run: python3 cli/tests/test_nyx_dataset.py
+
+      - name: Python trainer/eval tests
+        run: python3 cli/tests/test_nyx_trainer_eval.py
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install UI dependencies
+        run: npm install --ignore-scripts
+
+      - name: TypeScript check
+        run: npx tsc --noEmit -p tsconfig.json
