@@ -194,7 +194,8 @@ def _assignments(rows, path, options, diagnostics):
         return from_records, {
             "schema": splits.SCHEMA,
             "generated": False,
-            "source": "record_field",+            "assignments": from_records,
+            "source": "record_field",
+            "assignments": from_records,
         }
 
     if companion_assignments is not None:

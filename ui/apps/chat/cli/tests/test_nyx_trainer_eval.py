@@ -222,40 +222,6 @@ class TrainerContract(unittest.TestCase):
         self.assertIn("limited_confidence", split["groups"])
 
 
-FAKE_EVALUATOR = '''
-import json
-import os
-import sys
-
-METHODS_SHA = "e" * 64
-MAX_LENGTH = 256
-CHECKPOINT = None
-
-
-def read_json(path):
-    with open(path, encoding="utf-8-sig") as handle:
-        return json.load(handle)
-
-
-def main():
-    arguments = sys.argv[1:]
-    root = arguments[arguments.index("--root") + 1]
-    metrics = os.path.join(root, CHECKPOINT, "metrics.json")
-    data = read_json(metrics) if os.path.isfile(metrics) else {}
-    hashes = data.get("data_hashes") or {}
-    recorded = hashes.get("methods.json")
-    if recorded is not None and recorded != METHODS_SHA:
-        # A stand-in for the evaluator's own strict byte-hash refusal.
-        raise SystemExit(2)
-    print(json.dumps({
-        "status": "PASS",
-        "cases": [{"case": "c-1", "relevance_check": "PASS"}],
-        "quality_status": "MEASURED",
-    }))
-    return 0
-'''
-
-
     def test_split_evidence_is_source_local_for_multiple_datasets(self):
         source_a = fixtures.write_jsonl(
             self.root / "a.jsonl",
@@ -288,6 +254,40 @@ def main():
             {name: counts["tasks"] for name, counts in dataset.partition_counts().items()},
             {"holdout": 3, "train": 12},
         )
+
+
+FAKE_EVALUATOR = '''
+import json
+import os
+import sys
+
+METHODS_SHA = "e" * 64
+MAX_LENGTH = 256
+CHECKPOINT = None
+
+
+def read_json(path):
+    with open(path, encoding="utf-8-sig") as handle:
+        return json.load(handle)
+
+
+def main():
+    arguments = sys.argv[1:]
+    root = arguments[arguments.index("--root") + 1]
+    metrics = os.path.join(root, CHECKPOINT, "metrics.json")
+    data = read_json(metrics) if os.path.isfile(metrics) else {}
+    hashes = data.get("data_hashes") or {}
+    recorded = hashes.get("methods.json")
+    if recorded is not None and recorded != METHODS_SHA:
+        # A stand-in for the evaluator's own strict byte-hash refusal.
+        raise SystemExit(2)
+    print(json.dumps({
+        "status": "PASS",
+        "cases": [{"case": "c-1", "relevance_check": "PASS"}],
+        "quality_status": "MEASURED",
+    }))
+    return 0
+'''
 
 
 class Phase5(unittest.TestCase):

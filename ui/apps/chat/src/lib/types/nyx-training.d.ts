@@ -43,7 +43,8 @@ export interface NyxTrainingPartitionSummary {
 	tasks: number;
 }
 
-export interface NyxTrainingEvaluationSummary {+	partitions: Record<string, { status: 'evaluated' | 'not_evaluated'; tasks: number }>;
+export interface NyxTrainingEvaluationSummary {
+	partitions: Record<string, { status: 'evaluated' | 'not_evaluated'; tasks: number }>;
 	reason: string | null;
 	status: 'evaluated' | 'not_evaluated' | 'partially_evaluated';
 }

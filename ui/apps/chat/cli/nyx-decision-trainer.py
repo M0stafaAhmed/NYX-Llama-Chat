@@ -221,7 +221,8 @@ def main():
         for example in dataset.scorable_examples()
         for field in ("required", "irrelevant")
         for method in getattr(example, field)
-        if method in dataset.methods     ]
+        if method in dataset.methods
+    ]
     if not lengths or max(lengths) > 320:
         raise RuntimeError("Pair length exceeds tested limit or no scored pairs exist")
     model = AutoModelForSequenceClassification.from_pretrained(
