@@ -236,7 +236,7 @@ export function parseNyxTrainingJob(value: unknown): NyxTrainingJob {
 	};
 }
 
-export function parseNyxTrainingConfig(value: unknown): NyxTrainingConfig {
+export function parseNyxTrainingConfig(value: unknown, recoverDrafts = false): NyxTrainingConfig {
 	const config = record(value, 'Invalid training configuration.');
 
 	if (config.schema !== NYX_TRAINING_SCHEMA)
@@ -260,6 +260,7 @@ export function parseNyxTrainingConfig(value: unknown): NyxTrainingConfig {
 	const datasetIds = new Set(datasets.map(({ id }) => id));
 
 	for (const job of jobs) {
+		if (recoverDrafts && job.status === NyxTrainingJobStatus.DRAFT) continue;
 		if (job.datasetIds.some((id) => !datasetIds.has(id)))
 			throw new Error(`Training job ${job.id} references an unknown dataset.`);
 	}

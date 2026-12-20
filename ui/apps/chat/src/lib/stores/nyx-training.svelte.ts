@@ -3,6 +3,7 @@ import {
 	NYX_TRAINING_JOB_LIMIT,
 	NYX_TRAINING_LOCALSTORAGE_KEY
 } from '#lib/constants/index.ts';
+import { NyxTrainingJobStatus } from '#lib/enums/index.ts';
 import type { NyxTrainingConfig, NyxTrainingDataset, NyxTrainingJob } from '#lib/types/index.ts';
 import {
 	createDefaultNyxTrainingConfig,
@@ -52,13 +53,41 @@ class NyxTrainingStore {
 		this.persist();
 	}
 
+	saveDraft(value: NyxTrainingJob, editingId: string | null): NyxTrainingJob {
+		const job = parseNyxTrainingJob(value);
+		const previous = this.config.jobs.find(({ id }) => id === editingId);
+
+		if (job.status !== NyxTrainingJobStatus.DRAFT ||
+			(editingId !== null && previous?.status !== NyxTrainingJobStatus.DRAFT))
+			throw new Error('Only a saved draft can be updated.');
+
+		if (job.datasetIds.some((id) => !this.config.datasets.some((item) => item.id === id)))
+			throw new Error('Resolve missing datasets before saving.');
+
+		const draft = previous ? { ...job, id: previous.id, createdAt: previous.createdAt } : job;
+		const jobs = previous
+			? this.config.jobs.map((item) => item.id === previous.id ? draft : item)
+			: [...this.config.jobs, draft];
+		const next = parseNyxTrainingConfig({ ...this.config, jobs, activeJobId: draft.id }, true);
+
+		this.commitDraftConfig(next);
+		return draft;
+	}
+
+	// Publish only after the single storage write succeeds. Never roll back by deleting the key.
+	private commitDraftConfig(next: NyxTrainingConfig): void {
+		if (!browser) throw new Error('Browser storage is unavailable.');
+		localStorage.setItem(NYX_TRAINING_LOCALSTORAGE_KEY, JSON.stringify(next));
+		this.config = next;
+	}
+
 	initialize(): void {
 		if (this.initialized || !browser) return;
 
 		try {
 			const stored = localStorage.getItem(NYX_TRAINING_LOCALSTORAGE_KEY);
 
-			if (stored) this.config = parseNyxTrainingConfig(JSON.parse(stored));
+			if (stored) this.config = parseNyxTrainingConfig(JSON.parse(stored), true);
 		} catch (error) {
 			console.error('Failed to load NYX training configuration:', error);
 			this.config = createDefaultNyxTrainingConfig();
@@ -84,8 +113,7 @@ class NyxTrainingStore {
 	}
 
 	replaceConfig(value: NyxTrainingConfig): void {
-		this.config = parseNyxTrainingConfig(value);
-		this.persist();
+		this.commitDraftConfig(parseNyxTrainingConfig(value, true));
 	}
 
 	selectJob(id: string | null): void {

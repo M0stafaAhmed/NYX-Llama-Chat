@@ -112,24 +112,65 @@
 		};
 	}
 
-	function resetJobForm(): void {
-		jobName = '';
-		baseCheckpointId = '';
-		outputPath = '';
-		selectedDatasetIds = [];
-		hyperparameters = createDefaultNyxTrainingHyperparameters();
+	let editingId = $state<string | null>(null);
+	let missingCheckpoint = $derived(
+		baseCheckpointId && !nyxCognitiveStore.config.checkpoints.some((item) => item.id === baseCheckpointId && item.status !== 'missing')
+	);
+	let missingDatasets = $derived(selectedDatasetIds.filter((id) =>
+		!nyxTrainingStore.config.datasets.some((item) => item.id === id && item.status !== NyxTrainingResourceStatus.MISSING)
+	));
+
+	function formKey(): string {
+		return JSON.stringify([jobName, baseCheckpointId, outputPath, selectedDatasetIds, hyperparameters]);
 	}
 
-	function addJob(): void {
-		const job = createJob();
+	let savedForm = $state(formKey());
+	let previewVersion = 0;
 
+	function clearPreview(): void {
+		previewVersion++;
+		previewBusy = false;
+		previewLine = '';
+	}
+
+	$effect(() => {
+		formKey();
+		clearPreview();
+	});
+
+	function canReplaceForm(): boolean {
+		return savedForm === formKey() || window.confirm('Discard unsaved changes to this draft?');
+	}
+
+	function resetJobForm(job?: NyxTrainingJob): void {
+		clearPreview();
+		editingId = job?.id ?? null;
+		jobName = job?.name ?? '';
+		baseCheckpointId = job?.baseCheckpointId ?? '';
+		outputPath = job?.outputPath ?? '';
+		selectedDatasetIds = [...(job?.datasetIds ?? [])];
+		hyperparameters = job ? { ...job.hyperparameters } : createDefaultNyxTrainingHyperparameters();
+		savedForm = formKey();
+		error = '';
+		notice = '';
+	}
+
+	function reopen(job: NyxTrainingJob): void {
+		if (job.status !== NyxTrainingJobStatus.DRAFT || !canReplaceForm()) return;
+		resetJobForm(job);
+		notice = 'Reopened ' + job.name + ' for editing.';
+	}
+
+	function saveDraft(update: boolean): void {
 		try {
-			nyxTrainingStore.addJob(job);
-			resetJobForm();
-			notice = `Saved ${job.name} as a draft.`;
-			error = '';
+			if (missingDatasets.length) throw new Error('Resolve missing datasets first.');
+			if (missingCheckpoint) throw new Error('Resolve the missing checkpoint first.');
+			const saved = nyxTrainingStore.saveDraft(createJob(), update ? editingId : null);
+			resetJobForm(saved);
+			notice = (update ? 'Updated ' : 'Saved ') + saved.name + ' as a draft.';
 		} catch (cause) {
-			showError(cause, 'Unable to save training job.');
+			notice = '';
+			error = 'Unable to save draft. ' + (cause instanceof Error ? cause.message : 'Check browser storage.');
 		}
 	}
 
@@ -173,6 +214,7 @@
 	}
 
 	async function startTraining(): Promise<void> {
+		const submittedForm = formKey();
 		const job = createJob();
 		const checkpoint = nyxCognitiveStore.config.checkpoints.find(
 			({ id }) => id === job.baseCheckpointId
@@ -182,6 +224,7 @@
 		);
 
 		try {
+			if (missingCheckpoint || missingDatasets.length) throw new Error('Resolve missing references first.');
 			if (!checkpoint) throw new Error('Select a base decision checkpoint.');
 
 			if (!job.outputPath) throw new Error('Choose an output checkpoint directory.');
@@ -219,7 +262,7 @@
 					outputDirectory: job.outputPath
 				})
 			);
-			resetJobForm();
+			if (submittedForm === formKey()) resetJobForm();
 			notice = `Started ${job.name}.`;
 			error = '';
 		} catch (cause) {
@@ -237,6 +280,7 @@
 	}
 
 	async function previewSplit(): Promise<void> {
+		const version = ++previewVersion;
 		const job = createJob();
 		const checkpoint = nyxCognitiveStore.config.checkpoints.find(
 			({ id }) => id === job.baseCheckpointId
@@ -246,6 +290,7 @@
 		);
 
 		try {
+			if (missingCheckpoint || missingDatasets.length) throw new Error('Resolve missing references first.');
 			if (!checkpoint) throw new Error('Select a base decision checkpoint.');
 			if (datasets.some((dataset) => !dataset))
 				throw new Error('A selected dataset no longer exists.');
@@ -259,6 +304,7 @@
 				outputDirectory: job.outputPath || checkpoint.path
 			});
 
+			if (version !== previewVersion) return;
 			if (!preview.ok || !preview.dataset) throw new Error(preview.error ?? 'Unable to read the split.');
 
 			const evaluation = preview.dataset.evaluation;
@@ -273,10 +319,11 @@
 					: `Holdout: ${ratio > 0 ? `${ratio}% - ` : ''}${names.length} partition(s) / ${tasks} record(s)`;
 			error = '';
 		} catch (cause) {
+			if (version !== previewVersion) return;
 			previewLine = '';
 			showError(cause, 'Unable to preview the evaluation split.');
 		} finally {
-			previewBusy = false;
+			if (version === previewVersion) previewBusy = false;
 		}
 	}
 
@@ -347,9 +394,11 @@
 			if (file.size > NYX_MANIFEST_FILE_MAX_BYTES)
 				throw new Error('Training manifests must be 512 KiB or smaller.');
 
-			const config = parseNyxTrainingConfig(JSON.parse(await file.text()));
+			const config = parseNyxTrainingConfig(JSON.parse(await file.text()), true);
 
+			if (!canReplaceForm()) return;
 			nyxTrainingStore.replaceConfig(config);
+			resetJobForm();
 			notice = `Imported ${config.datasets.length} datasets and ${config.jobs.length} jobs.`;
 			error = '';
 		} catch (cause) {
@@ -533,6 +582,9 @@
 						class="mt-1 w-full rounded-md border border-border bg-background px-3 py-2"
 					>
 						<option value="">No checkpoint selected</option>
+						{#if missingCheckpoint && !nyxCognitiveStore.config.checkpoints.some((item) => item.id === baseCheckpointId)}
+							<option value={baseCheckpointId}>Missing checkpoint: {baseCheckpointId}</option>
+						{/if}
 
 						{#each nyxCognitiveStore.config.checkpoints as checkpoint (checkpoint.id)}
 							<option value={checkpoint.id}>{checkpoint.name}</option>
@@ -639,6 +691,20 @@
 						value={hyperparameters.seed}
 					/>
 				</label>
+				<label class="text-xs font-medium text-muted-foreground">
+					Split seed
+					<Input
+						class="mt-1"
+						min="0"
+						oninput={(event) => updateHyperparameter('splitSeed', Number(event.currentTarget.value))}
+						type="number"
+						value={hyperparameters.splitSeed}
+					/>
+				</label>
+				<label class="text-xs font-medium text-muted-foreground">
+					<input type="checkbox" bind:checked={hyperparameters.allowGeneratedSplit} />
+					Allow generated split
+				</label>
 			</div>
 
 			<label class="mt-3 block text-xs font-medium text-muted-foreground">
@@ -654,14 +720,31 @@
 				{selectedDatasetIds.length} dataset(s) selected from the registry.
 			</p>
 
+			{#if missingCheckpoint}
+				<p role="alert">Missing checkpoint {baseCheckpointId}. Choose another or clear the selection.</p>
+			{/if}
+			{#each missingDatasets as id}
+				<p role="alert">Missing dataset {id}. Select a replacement in the registry.
+					<Button size="sm" variant="outline" onclick={() => toggleDataset(id)}>Remove reference</Button>
+				</p>
+			{/each}
+
 			{#if previewLine}
 				<p class="mt-1 text-xs text-muted-foreground">{previewLine}</p>
 			{/if}
 
 			<div class="mt-3 flex flex-wrap gap-2">
-				<Button onclick={addJob} size="sm" variant="outline">
-					<Plus class="size-icon-sm" /> Save draft
-				</Button>
+				{#if editingId}
+					<Button onclick={() => saveDraft(true)} size="sm">Update draft</Button>
+					<Button onclick={() => saveDraft(false)} size="sm" variant="outline">Save as copy</Button>
+					<Button onclick={() => { if (canReplaceForm()) resetJobForm(); }} size="sm" variant="ghost">
+						New draft
+					</Button>
+				{:else}
+					<Button onclick={() => saveDraft(false)} size="sm" variant="outline">
+						<Plus class="size-icon-sm" /> Save draft
+					</Button>
+				{/if}
 
 				<Button disabled={previewBusy || runtimeBusy} onclick={previewSplit} size="sm" variant="outline">
 					<FlaskConical class="size-icon-sm" /> Preview holdout
@@ -776,7 +859,12 @@
 						<span class="text-xs text-amber-300">{job.status}</span>
 					</button>
 
+					{#if job.status === NyxTrainingJobStatus.DRAFT}
+						<Button aria-label={'Reopen ' + job.name} disabled={runtimeBusy}
+							onclick={() => reopen(job)} size="sm" variant="outline">Reopen</Button>
+					{/if}
 					<Button
+						disabled={editingId === job.id}
 						aria-label={`Remove ${job.name}`}
 						onclick={() => nyxTrainingStore.removeJob(job.id)}
 						size="icon-sm"
