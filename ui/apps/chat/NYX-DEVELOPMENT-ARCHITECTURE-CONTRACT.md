@@ -78,3 +78,19 @@ An accepted phase reverts to Unverified if its operator check no longer passes o
 For each change record the revision, affected files and lines, requirement, regression test, failure on the prior version, observed result on the new version and remaining limitations. For WP-02 include exact commands and observed exit statuses for missing, empty, zero-scorable and explicitly overridden inputs. Mark unexecuted checks as unverified.
 
 Record operator observations separately with date, environment, expected behavior, observed behavior and explicit verdict. Keep the December 20 baseline intact. Append later decisions only when the operator issues them. Tests, commits and CI cannot change this table automatically.
+
+## Engineering checkpoint · 20 December 2026 · Recoverable drafts
+
+**Implemented, pending operator check. Phase 4 remains Partial.** Work stopped here. Track A is next and has not started. WP-01 through WP-04 remain pending. Phase 5 and WP-05 remain blocked.
+
+[Implementation and diff](https://github.com/M0stafaAhmed/NYX-Llama-Chat/commit/6ec1d7a66a53ed871182d9a9c81b18963cd73b8e) against [prior revision](https://github.com/M0stafaAhmed/NYX-Llama-Chat/tree/90d9824d679e61f22b7eaa90dff07d0d215a1ae5). Paths below are relative to ui/apps/chat at the implementation revision.
+
+| Requirement | Changed source and lines | Regression evidence |
+| --- | --- | --- |
+| Validate before publishing, retain saved data on refused writes | src/lib/stores/nyx-training.svelte.ts 56–90, 116 and NyxTrainingManager.svelte 164–174 | Client tests 78–89 and 124–138 |
+| Restore fields, isolate updates and copies, protect edits and clear stale previews | src/lib/components/app/chat/ChatScreen/NyxTrainingManager.svelte 115–174, 217–265, 283–326, 397–401, 694–707, 737–747, 862–867 | Client tests 90–123 |
+| Recover dangling references and preserve history | src/lib/utils/nyx-training.ts 239–263 and NyxTrainingManager.svelte 585–587, 723–731 | Client tests 139–154 plus manifest round trip |
+
+[Client tests](https://github.com/M0stafaAhmed/NYX-Llama-Chat/blob/6ec1d7a66a53ed871182d9a9c81b18963cd73b8e/ui/apps/chat/tests/client/nyx-drafts.svelte.test.ts#L78-L154) ran in an isolated harness. All five failed against the prior revision (exit 1). Three stopped at the missing Reopen control. The other two exposed a failed write changing memory and a missing dataset losing loaded history. All five and 13 existing unit tests passed on the new revision (exit 0).
+
+The isolated Vite component build and Svelte check passed with published Llama UI 0.7.0. Chromium with a temporary profile and synthetic manifests exercised two drafts across restart, edit isolation after reload, legacy fields, export and reimport, completed history, refused storage and explicit reference repair. The external services were substitutes. Full application build, Windows installation and operator acceptance remain unverified. No training ran.
