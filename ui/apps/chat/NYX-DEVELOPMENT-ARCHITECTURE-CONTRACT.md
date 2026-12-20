@@ -32,7 +32,11 @@ Trace one ordinary conversation turn across the chat service and runtime. Associ
 
 **Operator check for Phase 2.** Use a harmless document with a unique phrase. Compare separate conversations with the source enabled and disabled. Inspect the actual input evidence for both. A registry badge or an echoed phrase alone is insufficient.
 
+The evidence must be observable outside the interface. A panel that the same change introduces cannot certify itself.
+
 **Operator check for Phase 3.** Inspect a live decision and an explicit no-method result. Disconnect the service and confirm that the interface reports the difference. An imported report cannot satisfy this check. Whether a selected method is appropriate or improves an answer remains a separate evaluation question.
+
+The evidence must be observable outside the interface. A panel that the same change introduces cannot certify itself.
 
 ## Track B · Experiment integrity, Phases 4 and 5
 
@@ -68,6 +72,8 @@ An independent comparison requires a candidate and its identified parent measure
 Keep the comparison inconclusive when independence is unknown. Show coverage, paired measurements, exclusions and uncertainty. Preserve the original comparison, ablation and promotion requirements. Never promote automatically from completion or an unsupported improvement claim.
 
 ## Evidence and change control
+
+An accepted phase reverts to Unverified if its operator check no longer passes on the current revision.
 
 For each change record the revision, affected files and lines, requirement, regression test, failure on the prior version, observed result on the new version and remaining limitations. For WP-02 include exact commands and observed exit statuses for missing, empty, zero-scorable and explicitly overridden inputs. Mark unexecuted checks as unverified.
 
