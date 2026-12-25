@@ -101,9 +101,40 @@ class TrainerContract(unittest.TestCase):
         dataset = next(item for item in events if item["type"] == "dataset")["dataset"]
         self.assertEqual(dataset["evaluation"]["status"], "not_evaluated")
         self.assertEqual(
-            dataset["evaluation"]["partitions"]["new_holdout"],
-            {"tasks": 0, "status": "not_evaluated"},
+            dataset["evaluation"]["partitions"]["new_holdout"]["status"],
+            "not_evaluated",
         )
+        self.assertEqual(
+            dataset["evaluation"]["partitions"]["new_holdout"]["tasks"],
+            0,
+        )
+
+    def test_baseline_and_after_receive_identical_unscorable_accounting(self):
+        import importlib.util
+        from nyx_dataset.model import partition_accounting
+
+        spec = importlib.util.spec_from_file_location("nyx_trainer", TRAINER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        path = fixtures.write_jsonl(
+            self.root / "data.jsonl",
+            [
+                fixtures.jsonl_row("t-1", required=["M-01"], partition="train"),
+                fixtures.jsonl_row("e-1", required=["M-01"], partition="holdout"),
+                fixtures.jsonl_row("e-2", required=["M-02"], partition="holdout"),
+            ],
+        )
+        dataset = load_sources([path], canonical_methods={"M-01": "Method 1"})
+        parts = [p.name for p in dataset.evaluation_partitions()]
+        eval_fn = lambda rows, unscorable=(): partition_accounting(rows, dataset.methods, unscorable)
+        baseline = mod.evaluate_partitions(dataset, parts, eval_fn)
+        after = mod.evaluate_partitions(dataset, parts, eval_fn)
+        self.assertEqual(baseline["holdout"], after["holdout"])
+        self.assertEqual(baseline["holdout"]["loaded_examples"], 2)
+        self.assertEqual(baseline["holdout"]["scored_examples"], 1)
+        self.assertEqual(baseline["holdout"]["skipped_examples"], 1)
+        self.assertEqual(baseline["holdout"]["skip_reasons"], {"unscorable_missing_required": 1})
 
     def test_zero_task_partitions_proceed_when_explicitly_waived(self):
         # The override lets a run complete, but it must say so plainly and

@@ -139,6 +139,51 @@ class Source:
         }
 
 
+def partition_accounting(examples, methods, unscorable=()):
+    """Compute WP-03 per-partition accounting and evaluation status."""
+
+    loaded_examples = len(examples) + len(unscorable)
+    eligible_examples = len(examples)
+    abstention_examples = sum(1 for ex in examples if getattr(ex, "abstain", False))
+    scored_examples = 0
+    generated_pairs = 0
+    scored_pairs = 0
+    skip_reasons = {}
+    if unscorable:
+        skip_reasons["unscorable_missing_required"] = len(unscorable)
+    for ex in examples:
+        identifiers = [
+            method
+            for field in ("required", "irrelevant")
+            for method in getattr(ex, field)
+            if method in methods
+        ]
+        generated_pairs += len(identifiers)
+        if identifiers:
+            scored_examples += 1
+            scored_pairs += len(identifiers)
+        else:
+            reason = (
+                "abstention_no_candidates"
+                if getattr(ex, "abstain", False)
+                else "no_scorable_methods"
+            )
+            skip_reasons[reason] = skip_reasons.get(reason, 0) + 1
+    skipped_examples = loaded_examples - scored_examples
+    return {
+        "tasks": len(examples),
+        "status": EVALUATED if scored_pairs > 0 else NOT_EVALUATED,
+        "loaded_examples": loaded_examples,
+        "eligible_examples": eligible_examples,
+        "scored_examples": scored_examples,
+        "skipped_examples": skipped_examples,
+        "skip_reasons": skip_reasons,
+        "generated_pairs": generated_pairs,
+        "scored_pairs": scored_pairs,
+        "abstention_examples": abstention_examples,
+    }
+
+
 @dataclass
 class NormalizedDataset:
     examples: list[NormalizedExample] = field(default_factory=list)
@@ -188,34 +233,38 @@ class NormalizedDataset:
     def evaluation_status(self):
         """What a report may say about the evaluation partitions.
 
-        A partition with no tasks is ``not_evaluated``. It is never a pass, and a
-        dataset whose evaluation partitions are all empty is ``not_evaluated`` as
-        a whole.
+        A partition is ``evaluated`` only if it actually scored pairs. A
+        partition with zero tasks or zero scorable pairs is ``not_evaluated``.
         """
 
         partitions = {}
+        unscorable_all = self.unscorable_examples()
         for part in self.evaluation_partitions():
-            partitions[part.name] = {
-                "tasks": len(part.examples),
-                "status": EVALUATED if part.examples else NOT_EVALUATED,
-            }
+            unscorable_in_part = [ex for ex in unscorable_all if ex.partition == part.name]
+            partitions[part.name] = partition_accounting(
+                part.examples, self.methods, unscorable_in_part
+            )
         if not partitions:
             return {
                 "status": NOT_EVALUATED,
                 "reason": "the dataset declares no evaluation partition",
                 "partitions": {},
             }
-        evaluated = [name for name, item in partitions.items() if item["tasks"]]
+        evaluated = [name for name, item in partitions.items() if item["status"] == EVALUATED]
         if not evaluated:
             status = NOT_EVALUATED
-            reason = "every evaluation partition contains zero tasks"
+            reason = (
+                "every evaluation partition contains zero tasks"
+                if all(item["tasks"] == 0 for item in partitions.values())
+                else "every evaluation partition scored zero pairs"
+            )
         elif len(evaluated) == len(partitions):
             status = EVALUATED
             reason = None
         else:
             status = PARTIALLY_EVALUATED
-            reason = "partitions with zero tasks: " + ", ".join(
-                name for name, item in partitions.items() if not item["tasks"]
+            reason = "partitions with zero scored pairs: " + ", ".join(
+                name for name, item in partitions.items() if item["status"] != EVALUATED
             )
         return {"status": status, "reason": reason, "partitions": partitions}
 

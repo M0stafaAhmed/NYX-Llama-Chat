@@ -319,6 +319,42 @@ class EvaluationStatus(unittest.TestCase):
             all(item["tasks"] == 0 for item in status["partitions"].values())
         )
 
+    def test_populated_partition_with_zero_scored_pairs_is_not_evaluated(self):
+        path = fixtures.write_jsonl(
+            self.root / "data.jsonl",
+            [
+                fixtures.jsonl_row("e-1", required=["M-01"], partition="train"),
+                fixtures.jsonl_row(
+                    "e-2",
+                    required=[],
+                    candidates=[],
+                    partition="holdout",
+                ),
+            ],
+        )
+        status = load_sources([path]).evaluation_status()
+        holdout = status["partitions"]["holdout"]
+        self.assertEqual(status["status"], "not_evaluated")
+        self.assertEqual(holdout["status"], "not_evaluated")
+        self.assertEqual(holdout["loaded_examples"], 1)
+        self.assertEqual(holdout["eligible_examples"], 1)
+        self.assertEqual(holdout["scored_examples"], 0)
+        self.assertEqual(holdout["skipped_examples"], 1)
+        self.assertEqual(holdout["skip_reasons"], {"no_scorable_methods": 1})
+        self.assertEqual(holdout["generated_pairs"], 0)
+        self.assertEqual(holdout["scored_pairs"], 0)
+        self.assertEqual(holdout["abstention_examples"], 0)
+
+    def test_abstention_examples_are_counted_in_partition_accounting(self):
+        r1 = fixtures.jsonl_row("e-1", required=["M-01"], partition="train")
+        r2 = fixtures.jsonl_row("e-2", required=[], candidates=[], partition="holdout")
+        r2["abstain"] = True
+        path = fixtures.write_jsonl(self.root / "abstain.jsonl", [r1, r2])
+        status = load_sources([path]).evaluation_status()
+        holdout = status["partitions"]["holdout"]
+        self.assertEqual(holdout["abstention_examples"], 1)
+        self.assertEqual(holdout["skip_reasons"], {"abstention_no_candidates": 1})
+
 
 class CandidateSemantics(unittest.TestCase):
     def setUp(self):

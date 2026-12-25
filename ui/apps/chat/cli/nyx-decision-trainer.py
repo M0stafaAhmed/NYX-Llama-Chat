@@ -22,6 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from nyx_dataset import DatasetError, SplitOptions, load_sources  # noqa: E402
+from nyx_dataset.model import partition_accounting  # noqa: E402
 from nyx_dataset.diagnostics import method_content_hashes, method_set_hash  # noqa: E402
 from nyx_dataset import split as dataset_split  # noqa: E402
 
@@ -162,6 +163,18 @@ def validate_evaluation_partitions(dataset, allow_unevaluated):
     if details:
         return "partial", details
     return "full", []
+
+
+def evaluate_partitions(dataset, evaluation_parts, evaluate_fn):
+    """Evaluate all named partitions, passing each partition's unscorable examples."""
+
+    unscorable_by_part = {}
+    for ex in dataset.unscorable_examples():
+        unscorable_by_part.setdefault(ex.partition, []).append(ex)
+    return {
+        key: evaluate_fn(dataset.partitions[key].examples, unscorable_by_part.get(key, ()))
+        for key in evaluation_parts
+    }
 
 
 def main():
@@ -333,13 +346,14 @@ def main():
             return_tensors="pt",
         ).to("cuda")
 
-    def evaluate(rows):
+    def evaluate(rows, unscorable=()):
         model.eval()
         wins = 0.0
         comparisons = 0
         top = []
         recall = []
         negatives = []
+        accounting = partition_accounting(rows, dataset.methods, unscorable)
         with torch.inference_mode():
             for example in rows:
                 positive = example.required
@@ -368,8 +382,7 @@ def main():
                 elif not positive and negative:
                     negatives.append(max(scores))
         return {
-            "tasks": len(rows),
-            "status": "evaluated" if rows else "not_evaluated",
+            **accounting,
             "positive_tasks_scored": len(top),
             "pairwise_comparisons": comparisons,
             "pairwise_accuracy": wins / comparisons if comparisons else None,
@@ -380,7 +393,7 @@ def main():
         }
 
     started = time.perf_counter()
-    baseline = {key: evaluate(dataset.partitions[key].examples) for key in evaluation_parts}
+    baseline = evaluate_partitions(dataset, evaluation_parts, evaluate)
     event(
         "metrics",
         metrics={
@@ -472,7 +485,7 @@ def main():
         "min_free_MiB": minimum_free,
     }
     model.eval()
-    after = {key: evaluate(dataset.partitions[key].examples) for key in evaluation_parts}
+    after = evaluate_partitions(dataset, evaluation_parts, evaluate)
     event(
         "metrics",
         metrics={
