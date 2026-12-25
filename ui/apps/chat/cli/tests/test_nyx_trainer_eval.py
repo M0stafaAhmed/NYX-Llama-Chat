@@ -77,13 +77,20 @@ class TrainerContract(unittest.TestCase):
         self.assertIn("EVALUATION_STATUS: partially_evaluated", result.stdout)
         self.assertIn("PARTITION: new_holdout evaluation 1", result.stdout)
 
-    def test_zero_task_partitions_are_not_evaluated(self):
+    def test_zero_task_partitions_block_the_run_by_default(self):
+        # WP-02: a required evaluation partition that is empty must stop the
+        # run, not complete it quietly. This replaces the old expectation
+        # that such a run exits 0 — that was the defect, not the contract.
         rows = [fixtures.record("t-1", "Task one.", "train", ["M-01"], [], ["M-02"])]
         bundle = fixtures.write_bundle(
             self.root / "bundle", rows=rows, assignments={"t-1": "train"}
         )
         result = self.trainer(bundle)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("EVALUATION: FAIL", result.stdout)
+        self.assertIn("new_holdout", result.stdout)
+        # The dataset report itself is unchanged: it still describes the
+        # partitions honestly before the gate decides whether to stop.
         self.assertIn("EVALUATION_STATUS: not_evaluated", result.stdout)
         self.assertIn("PARTITION: new_holdout evaluation 0", result.stdout)
         events = [
@@ -97,6 +104,43 @@ class TrainerContract(unittest.TestCase):
             dataset["evaluation"]["partitions"]["new_holdout"],
             {"tasks": 0, "status": "not_evaluated"},
         )
+
+    def test_zero_task_partitions_proceed_when_explicitly_waived(self):
+        # The override lets a run complete, but it must say so plainly and
+        # must never claim the checkpoint was evaluated.
+        rows = [fixtures.record("t-1", "Task one.", "train", ["M-01"], [], ["M-02"])]
+        bundle = fixtures.write_bundle(
+            self.root / "bundle", rows=rows, assignments={"t-1": "train"}
+        )
+        result = self.trainer(bundle, "--allow-unevaluated")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("EVALUATION: WAIVED", result.stdout)
+        self.assertIn("new_holdout", result.stdout)
+
+    def test_a_populated_but_unscorable_partition_still_blocks(self):
+        # apply_catalog() only excludes an example from its partition when
+        # its REQUIRED method is missing from the catalog. An example with
+        # no required and no irrelevant methods at all (an abstain-style
+        # case, like the "greeting" example in cognitive.py) is never
+        # excluded — it stays in the partition, but produces no identifiers
+        # for evaluate() to score. That must block the same as an empty
+        # partition: holding a row is not the same as being measurable.
+        rows = [
+            fixtures.record("t-1", "Task one.", "train", ["M-01"], [], ["M-02"]),
+            fixtures.record("t-2", "No method applies here.", "new_holdout", [], [], []),
+        ]
+        bundle = fixtures.write_bundle(
+            self.root / "bundle",
+            rows=rows,
+            assignments={"t-1": "train", "t-2": "new_holdout"},
+        )
+        result = self.trainer(bundle)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("EVALUATION: FAIL", result.stdout)
+        self.assertIn("zero are scorable", result.stdout)
+        # The partition itself does hold the row — this distinguishes the
+        # case from the plain-empty-partition test above.
+        self.assertIn("PARTITION: new_holdout evaluation 1", result.stdout)
 
     def test_jsonl_without_a_split_refuses_and_names_the_options(self):
         path = fixtures.write_jsonl(

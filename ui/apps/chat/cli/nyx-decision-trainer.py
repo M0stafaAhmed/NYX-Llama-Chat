@@ -100,6 +100,70 @@ def persist_generated_splits(dataset, dry_run=False):
     return written
 
 
+def scorable_example_count(examples, methods):
+    """How many examples in this partition would actually be scored.
+
+    An example with no required/irrelevant method present in the loaded
+    catalog produces no identifiers and is silently skipped by ``evaluate()``.
+    A partition can hold rows and still score nothing; this counts the rows
+    that would actually contribute a measurement.
+    """
+
+    count = 0
+    for example in examples:
+        identifiers = [
+            method
+            for field in ("required", "irrelevant")
+            for method in getattr(example, field)
+            if method in methods
+        ]
+        if identifiers:
+            count += 1
+    return count
+
+
+def validate_evaluation_partitions(dataset, allow_unevaluated):
+    """WP-02: the run must stop if there is NO scorable evaluation signal
+    anywhere, unless explicitly waived.
+
+    This checks the aggregate, not each partition individually. A bundle
+    legitimately creates every recognized partition up front, including ones
+    that end up empty for a given dataset (``related_holdout`` is the common
+    case) — that is dataset.evaluation_status()'s own PARTIALLY_EVALUATED,
+    and it is a pass, not a failure. Only when every evaluation partition is
+    empty or unscorable (NOT_EVALUATED) does this block.
+
+    Returns (kind, details):
+      kind is "none" (block, unless waived), "partial" (pass, with notes),
+      or "full" (clean pass, no notes).
+      details is a list of human-readable notes — always populated for
+      "none", sometimes populated for "partial", always empty for "full".
+    """
+
+    partitions = dataset.evaluation_partitions()
+    if not partitions:
+        return "none", ["no evaluation partition is declared at all"]
+
+    details = []
+    total_scorable = 0
+    for part in partitions:
+        scorable = scorable_example_count(part.examples, dataset.methods)
+        total_scorable += scorable
+        if not part.examples:
+            details.append(f"{part.name}: empty")
+        elif scorable == 0:
+            details.append(
+                f"{part.name}: holds {len(part.examples)} example(s) but "
+                "zero are scorable against the loaded method catalog"
+            )
+
+    if total_scorable == 0:
+        return "none", details or ["every evaluation partition is empty or unscorable"]
+    if details:
+        return "partial", details
+    return "full", []
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", type=Path, required=True)
@@ -121,6 +185,16 @@ def main():
     parser.add_argument("--split-ratio", type=float, default=0.20)
     parser.add_argument("--split-group", choices=("group", "record"), default="group")
     parser.add_argument("--split-file", type=Path)
+    parser.add_argument(
+        "--allow-unevaluated",
+        action="store_true",
+        help=(
+            "Permit a run to complete when a required evaluation partition is "
+            "missing, empty, or holds zero scorable examples. The run still "
+            "finishes and a checkpoint is still saved, but it is explicitly "
+            "recorded as unevaluated and is never treated as validated."
+        ),
+    )
     args = parser.parse_args()
 
     if args.epochs < 1 or args.batch_size < 1 or args.max_steps < 0:
@@ -194,6 +268,27 @@ def main():
             ),
             flush=True,
         )
+
+    # WP-02: evaluation validity gate. Checked for both --check-only and a
+    # real run, and checked before any model is loaded, so a run that cannot
+    # be measured never gets to spend GPU time first.
+    evaluation_kind, evaluation_problems = validate_evaluation_partitions(
+        dataset, args.allow_unevaluated
+    )
+    if evaluation_kind == "none":
+        label = "EVALUATION: WAIVED" if args.allow_unevaluated else "EVALUATION: FAIL"
+        print(label, flush=True)
+        for problem in evaluation_problems:
+            print("EVALUATION_PROBLEM: " + problem, flush=True)
+        if not args.allow_unevaluated:
+            raise SystemExit(1)
+    elif evaluation_kind == "partial":
+        print("EVALUATION: PARTIAL", flush=True)
+        for problem in evaluation_problems:
+            print("EVALUATION_PROBLEM: " + problem, flush=True)
+    else:
+        print("EVALUATION: OK", flush=True)
+
     if args.check_only:
         return
 
@@ -403,6 +498,18 @@ def main():
         "baseline": baseline,
         "after": after,
         "evaluation": dataset.evaluation_status(),
+        # WP-02 state tracking. These four must never collapse into one
+        # another: a run can complete training while still being unevaluated,
+        # and being evaluated is not the same as being validated.
+        "training_completed": True,
+        "evaluation_completed": evaluation_kind != "none",
+        "evaluation_waived": evaluation_kind == "none" and args.allow_unevaluated,
+        "evaluation_problems": evaluation_problems,
+        # Acceptance criteria for "passed" are WP-05 scope and do not exist
+        # yet. A checkpoint is therefore never marked validated here,
+        # regardless of how the evaluation numbers look.
+        "evaluation_passed": None,
+        "checkpoint_validated": False,
         "training": training,
         "runtime_seconds": time.perf_counter() - started,
         "model_source": str(base),

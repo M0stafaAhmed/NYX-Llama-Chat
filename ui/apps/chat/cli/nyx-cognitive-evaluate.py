@@ -132,6 +132,31 @@ def training_evaluation(metrics):
     return {"status": status, "reason": reason, "partitions": partitions}
 
 
+def wp02_state(metrics):
+    """Surface the trainer's own WP-02 bookkeeping, if this checkpoint has it.
+
+    Older checkpoints (trained before WP-02) simply won't have these fields;
+    that is reported as unknown, not assumed false or true.
+    """
+
+    if not isinstance(metrics, dict):
+        return {"status": UNKNOWN, "reason": "no metrics.json in the checkpoint"}
+    if "checkpoint_validated" not in metrics and "evaluation_waived" not in metrics:
+        return {
+            "status": UNKNOWN,
+            "reason": "this checkpoint predates WP-02 state tracking",
+        }
+    return {
+        "status": "recorded",
+        "training_completed": metrics.get("training_completed"),
+        "evaluation_completed": metrics.get("evaluation_completed"),
+        "evaluation_waived": metrics.get("evaluation_waived"),
+        "evaluation_problems": metrics.get("evaluation_problems") or [],
+        "evaluation_passed": metrics.get("evaluation_passed"),
+        "checkpoint_validated": metrics.get("checkpoint_validated"),
+    }
+
+
 def load_catalog(args, root):
     path = args.methods_file
     if path is None:
@@ -302,6 +327,7 @@ def main():
                 "catalog": catalog_path,
             },
             "training_evaluation": training_evaluation(metrics),
+            "wp02_state": wp02_state(metrics),
             "diagnostics": diagnostics,
             "shims": shims,
             "persisted": False,
