@@ -150,6 +150,11 @@
 		outputPath = job?.outputPath ?? '';
 		selectedDatasetIds = [...(job?.datasetIds ?? [])];
 		hyperparameters = job ? { ...job.hyperparameters } : createDefaultNyxTrainingHyperparameters();
+		numericInputs = {
+			seed: String(hyperparameters.seed),
+			splitSeed: String(hyperparameters.splitSeed),
+			validationSplit: String(hyperparameters.validationSplit)
+		};
 		savedForm = formKey();
 		error = '';
 		notice = '';
@@ -163,6 +168,7 @@
 
 	function saveDraft(update: boolean): void {
 		try {
+			validateNumericInputs();
 			if (missingDatasets.length) throw new Error('Resolve missing datasets first.');
 			if (missingCheckpoint) throw new Error('Resolve the missing checkpoint first.');
 			const saved = nyxTrainingStore.saveDraft(createJob(), update ? editingId : null);
@@ -224,6 +230,7 @@
 		);
 
 		try {
+			validateNumericInputs();
 			if (missingCheckpoint || missingDatasets.length) throw new Error('Resolve missing references first.');
 			if (!checkpoint) throw new Error('Select a base decision checkpoint.');
 
@@ -290,6 +297,7 @@
 		);
 
 		try {
+			validateNumericInputs();
 			if (missingCheckpoint || missingDatasets.length) throw new Error('Resolve missing references first.');
 			if (!checkpoint) throw new Error('Select a base decision checkpoint.');
 			if (datasets.some((dataset) => !dataset))
@@ -309,14 +317,44 @@
 
 			const evaluation = preview.dataset.evaluation;
 			const parts = evaluation.partitions ?? {};
+			const allPartitions = preview.dataset.partitions ?? {};
 			const names = Object.keys(parts).filter((name) => parts[name].status === 'evaluated');
-			const tasks = names.reduce((total, name) => total + parts[name].tasks, 0);
-			const ratio = Math.round(job.hyperparameters.validationSplit * 100);
+			const evalTasks = names.reduce((total, name) => total + parts[name].tasks, 0);
+			const totalTasks = Object.values(allPartitions).reduce(
+				(total, part) => total + (part?.tasks ?? 0),
+				0
+			);
+			const requestedPct = Math.round(job.hyperparameters.validationSplit * 100);
+			const allowGen = job.hyperparameters.allowGeneratedSplit;
+			const usedFallback = allowGen && job.hyperparameters.validationSplit === 0;
+			const sources = preview.dataset.sources ?? [];
+			const origins = sources.map((s) => {
+				const split = s.split as { generated?: boolean; source?: string; records?: { total?: number } } | undefined;
+				const origin =
+					s.format === 'bundle'
+						? 'bundle'
+						: split?.generated
+							? 'generated (dry-run)'
+							: split?.source === 'record_field'
+								? 'record_field'
+								: 'sidecar';
+				const count = typeof split?.records?.total === 'number' ? split.records.total : undefined;
+				return count !== undefined ? `${origin} (${count})` : origin;
+			});
+			const originSummary = origins.length ? ` | origin: ${origins.join(', ')}` : '';
+			const ratioDetail = allowGen
+				? usedFallback
+					? `requested 0% -> 10% (default fallback), seed ${job.hyperparameters.splitSeed}`
+					: `requested ${requestedPct}%, seed ${job.hyperparameters.splitSeed}`
+				: job.hyperparameters.validationSplit > 0
+					? `requested ${requestedPct}% ignored (Allow generated split unchecked)`
+					: 'requested 0%';
+			const fraction = totalTasks > 0 ? `${evalTasks}/${totalTasks}` : `${evalTasks}`;
 
 			previewLine =
 				evaluation.status === 'not_evaluated'
-					? 'Holdout: none - no evaluation partition; training would not be evaluated.'
-					: `Holdout: ${ratio > 0 ? `${ratio}% - ` : ''}${names.length} partition(s) / ${tasks} record(s)`;
+					? `Holdout: none (${ratioDetail}${originSummary}) - no evaluation partition; training would not be evaluated.`
+					: `Holdout: ${fraction} record(s) across ${names.length} partition(s) (${ratioDetail}${originSummary})`;
 			error = '';
 		} catch (cause) {
 			if (version !== previewVersion) return;
@@ -421,6 +459,53 @@
 		selectedDatasetIds = selectedDatasetIds.includes(id)
 			? selectedDatasetIds.filter((datasetId) => datasetId !== id)
 			: [...selectedDatasetIds, id];
+	}
+
+	let numericInputs = $state({
+		seed: String(createDefaultNyxTrainingHyperparameters().seed),
+		splitSeed: String(createDefaultNyxTrainingHyperparameters().splitSeed),
+		validationSplit: String(createDefaultNyxTrainingHyperparameters().validationSplit)
+	});
+
+	function validateNumericInputs(): void {
+		const checks: Array<[keyof typeof numericInputs, string, number, number, boolean]> = [
+			['validationSplit', 'Holdout ratio', 0, 0.5, false],
+			['seed', 'Seed', 0, 2_147_483_647, true],
+			['splitSeed', 'Split seed', 0, 2_147_483_647, true]
+		];
+		for (const [field, label, min, max, intOnly] of checks) {
+			const raw = numericInputs[field].trim();
+			if (!raw) throw new Error(`${label} is required.`);
+			const num = Number(raw);
+			if (!Number.isFinite(num) || (intOnly && !Number.isInteger(num))) {
+				throw new Error(`${label} must be a valid ${intOnly ? 'integer' : 'number'}.`);
+			}
+			if (num < min || num > max) {
+				throw new Error(`${label} must be between ${min} and ${max}.`);
+			}
+		}
+	}
+
+	function handleNumericInput(
+		field: 'validationSplit' | 'seed' | 'splitSeed',
+		raw: string
+	): void {
+		numericInputs = { ...numericInputs, [field]: raw };
+		const trimmed = raw.trim();
+		if (!trimmed) return;
+		const num = Number(trimmed);
+		if (Number.isFinite(num)) {
+			updateHyperparameter(field, num);
+		}
+	}
+
+	function handleNumericBlur(): void {
+		try {
+			validateNumericInputs();
+			error = '';
+		} catch (cause) {
+			error = cause instanceof Error ? cause.message : 'Invalid numeric input.';
+		}
 	}
 
 	function updateHyperparameter<K extends keyof NyxTrainingHyperparameters>(
@@ -645,11 +730,12 @@
 						class="mt-1"
 						max="0.5"
 						min="0"
+						onblur={handleNumericBlur}
 						oninput={(event) =>
-							updateHyperparameter('validationSplit', Number(event.currentTarget.value))}
+							handleNumericInput('validationSplit', event.currentTarget.value)}
 						step="0.01"
 						type="number"
-						value={hyperparameters.validationSplit}
+						value={numericInputs.validationSplit}
 					/>
 				</label>
 
@@ -686,9 +772,10 @@
 					<Input
 						class="mt-1"
 						min="0"
-						oninput={(event) => updateHyperparameter('seed', Number(event.currentTarget.value))}
+						onblur={handleNumericBlur}
+						oninput={(event) => handleNumericInput('seed', event.currentTarget.value)}
 						type="number"
-						value={hyperparameters.seed}
+						value={numericInputs.seed}
 					/>
 				</label>
 				<label class="text-xs font-medium text-muted-foreground">
@@ -696,14 +783,20 @@
 					<Input
 						class="mt-1"
 						min="0"
-						oninput={(event) => updateHyperparameter('splitSeed', Number(event.currentTarget.value))}
+						onblur={handleNumericBlur}
+						oninput={(event) => handleNumericInput('splitSeed', event.currentTarget.value)}
 						type="number"
-						value={hyperparameters.splitSeed}
+						value={numericInputs.splitSeed}
 					/>
 				</label>
 				<label class="text-xs font-medium text-muted-foreground">
 					<input type="checkbox" bind:checked={hyperparameters.allowGeneratedSplit} />
 					Allow generated split
+					{#if !hyperparameters.allowGeneratedSplit && hyperparameters.validationSplit > 0}
+						<span class="mt-1 block text-[11px] text-amber-400">
+							Holdout ratio is ignored unless Allow generated split is checked.
+						</span>
+					{/if}
 				</label>
 			</div>
 

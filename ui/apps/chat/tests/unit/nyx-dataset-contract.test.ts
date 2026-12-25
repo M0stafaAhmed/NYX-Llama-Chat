@@ -102,7 +102,9 @@ describe('NYX dataset contract bridge', () => {
 		);
 
 		const manager = createNyxTrainingManager({ python: process.execPath, trainer });
-		const preview = await manager.preview(request(root, { validationSplit: 0.2 }));
+		const preview = await manager.preview(
+			request(root, { allowGeneratedSplit: true, validationSplit: 0.2 })
+		);
 
 		expect(preview.ok).toBe(true);
 
@@ -113,6 +115,33 @@ describe('NYX dataset contract bridge', () => {
 		expect(argv).toContain('--check-only');
 		expect(argv).toContain('--split-dry-run');
 		expect(await readdir(root)).not.toContain('data.jsonl.split.json');
+	});
+
+	it('does not pass --split-generate when allowGeneratedSplit is false even if validationSplit > 0', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'nyx-no-gen-'));
+
+		directories.push(root);
+		const trainer = join(root, 'fake-trainer.mjs');
+		const argvFile = join(root, 'argv.json');
+
+		await writeFile(
+			trainer,
+			[
+				`import { writeFileSync } from 'node:fs';`,
+				`writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));`,
+				`console.log('NYX_EVENT ' + JSON.stringify({ type: 'dataset', dataset: { evaluation: { partitions: {}, status: 'evaluated' }, partitions: {}, sources: [] } }));`
+			].join('\n')
+		);
+
+		const manager = createNyxTrainingManager({ python: process.execPath, trainer });
+		const preview = await manager.preview(
+			request(root, { allowGeneratedSplit: false, validationSplit: 0.2 })
+		);
+
+		expect(preview.ok).toBe(true);
+
+		const argv = JSON.parse(await readFile(argvFile, 'utf8')) as string[];
+		expect(argv).not.toContain('--split-generate');
 	});
 
 	it('never reports an evaluation that scored nothing as a pass', async () => {

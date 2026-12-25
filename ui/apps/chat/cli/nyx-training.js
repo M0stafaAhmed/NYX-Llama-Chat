@@ -123,8 +123,8 @@ function argsFor(
 	// run authorises a seeded one; the seed is always sent so a rerun reproduces it.
 	args.push('--split-seed', String(h.splitSeed));
 
-	// A non-zero validation split is itself the operator's authorisation to generate.
-	if (h.allowGeneratedSplit || h.validationSplit > 0) {
+	// Only generate a split when explicitly authorised by allowGeneratedSplit.
+	if (h.allowGeneratedSplit) {
 		args.push('--split-generate');
 		args.push('--split-ratio', String(h.validationSplit > 0 ? h.validationSplit : 0.1));
 	}

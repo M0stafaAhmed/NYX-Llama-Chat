@@ -136,6 +136,21 @@ describe('NYX recoverable drafts', () => {
 		expect(saved()).toEqual(before);
 		expect(store.config).toEqual(before);
 	});
+	it('blocks blank numeric inputs on blur/save without coercing to 0', async () => {
+		await click('Reopen one');
+		const before = saved();
+		const splitInput = Array.from(target.querySelectorAll('input[type="number"]')).find(
+			(el) => (el as HTMLInputElement).step === '0.01' && (el as HTMLInputElement).max === '0.5'
+		) as HTMLInputElement;
+		expect(splitInput).toBeTruthy();
+		splitInput.value = '';
+		splitInput.dispatchEvent(new Event('input', { bubbles: true }));
+		await tick();
+		expect(splitInput.value).toBe('');
+		await click('Update draft');
+		expect(target.querySelector('[role=alert]')).toBeTruthy();
+		expect(saved()).toEqual(before);
+	});
 	it('surfaces dangling IDs without changing history or silently replacing references', async () => {
 		const config = fixture();
 		config.jobs[0].datasetIds = ['lost-data'];
