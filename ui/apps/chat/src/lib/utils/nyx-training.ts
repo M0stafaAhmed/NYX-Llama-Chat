@@ -92,6 +92,7 @@ export function createDefaultNyxTrainingHyperparameters(): NyxTrainingHyperparam
 		learningRate: 0.00002,
 		maxSteps: 0,
 		seed: 42,
+		splitGroup: 'group',
 		splitSeed: 42,
 		validationSplit: 0,
 		warmupRatio: 0.03,
@@ -185,6 +186,7 @@ export function parseNyxTrainingHyperparameters(value: unknown): NyxTrainingHype
 		learningRate,
 		maxSteps: integer(hyperparameters.maxSteps, 'Maximum steps', 0, 1_000_000_000),
 		seed: integer(hyperparameters.seed, 'Seed', 0, 2_147_483_647),
+		splitGroup: hyperparameters.splitGroup === 'record' ? 'record' : 'group',
 		splitSeed: integer(
 			hyperparameters.splitSeed ?? hyperparameters.seed,
 			'Split seed',

@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative, resolve } from 'node:path';
 
 const LOG_LIMIT = 1000;
 
-/** @typedef {{ allowGeneratedSplit: boolean, batchSize: number, epochs: number, learningRate: number, maxSteps: number, seed: number, splitSeed: number, validationSplit: number, warmupRatio: number, weightDecay: number }} TrainingHyperparameters */
+/** @typedef {{ allowGeneratedSplit: boolean, batchSize: number, epochs: number, learningRate: number, maxSteps: number, seed: number, splitGroup?: 'group' | 'record', splitSeed: number, validationSplit: number, warmupRatio: number, weightDecay: number }} TrainingHyperparameters */
 /** @typedef {{ baseCheckpointPath: string, datasetPaths: string[], hyperparameters: TrainingHyperparameters, jobId: string, outputDirectory: string }} TrainingRequest */
 /** @typedef {{ checkpoint: string | null, dataset: Record<string, any> | null, diagnostics: Array<Record<string, any>>, elapsedSeconds: number, error: string | null, finishedAt: string | null, jobId: string | null, logs: Array<{ at: string, line: string, source: string }>, metrics: Record<string, unknown>, processId: number | null, progress: { epoch: number, epochs: number, loss: number | null, step: number, steps: number }, splits: string[], startedAt: string | null, status: string, telemetry: Record<string, number> }} TrainingState */
 
@@ -71,6 +71,7 @@ export function validateTrainingRequest(/** @type {any} */ value) {
 			learningRate: number(hyperparameters.learningRate, 'learning rate', Number.MIN_VALUE, 1),
 			maxSteps: number(hyperparameters.maxSteps, 'maximum steps', 0, 1_000_000_000, true),
 			seed: number(hyperparameters.seed, 'seed', 0, 2_147_483_647, true),
+			splitGroup: hyperparameters.splitGroup === 'record' ? 'record' : 'group',
 			splitSeed: number(
 				hyperparameters.splitSeed ?? hyperparameters.seed,
 				'split seed',
@@ -127,6 +128,9 @@ function argsFor(
 	if (h.allowGeneratedSplit) {
 		args.push('--split-generate');
 		args.push('--split-ratio', String(h.validationSplit > 0 ? h.validationSplit : 0.1));
+		if (h.splitGroup === 'record') {
+			args.push('--split-group', 'record');
+		}
 	}
 
 	for (const path of request.datasetPaths) args.push('--data', path);

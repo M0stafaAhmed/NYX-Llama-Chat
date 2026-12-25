@@ -23,6 +23,7 @@ export interface NyxTrainingHyperparameters {
 	learningRate: number;
 	maxSteps: number;
 	seed: number;
+	splitGroup?: 'group' | 'record';
 	splitSeed: number;
 	validationSplit: number;
 	warmupRatio: number;

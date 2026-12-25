@@ -824,6 +824,22 @@
 						</span>
 					{/if}
 				</label>
+				<label class="text-xs font-medium text-muted-foreground">
+					Split grouping
+					<select
+						class="mt-1 block w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+						value={hyperparameters.splitGroup ?? 'group'}
+						onchange={(event) => {
+							hyperparameters = {
+								...hyperparameters,
+								splitGroup: event.currentTarget.value === 'record' ? 'record' : 'group'
+							};
+						}}
+					>
+						<option value="group">Group (task_group)</option>
+						<option value="record">Record (no task_group)</option>
+					</select>
+				</label>
 			</div>
 
 			<label class="mt-3 block text-xs font-medium text-muted-foreground">
