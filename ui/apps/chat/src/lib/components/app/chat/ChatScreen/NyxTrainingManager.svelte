@@ -242,6 +242,17 @@
 
 			if (datasets.some((dataset) => !dataset))
 				throw new Error('A selected dataset no longer exists.');
+			const invalidJsonl = datasets.find(
+				(dataset) =>
+					dataset &&
+					dataset.format === NyxDatasetFormat.JSONL &&
+					!dataset.path.trim().toLowerCase().endsWith('.jsonl')
+			);
+			if (invalidJsonl) {
+				throw new Error(
+					`Dataset "${invalidJsonl.name}" is marked as JSONL but points to "${invalidJsonl.path}" (not a .jsonl file). Remove it and re-register with the full .jsonl file path.`
+				);
+			}
 			if (
 				datasets.some(
 					(dataset) =>
@@ -306,6 +317,17 @@
 			if (!checkpoint) throw new Error('Select a base decision checkpoint.');
 			if (datasets.some((dataset) => !dataset))
 				throw new Error('A selected dataset no longer exists.');
+			const invalidJsonl = datasets.find(
+				(dataset) =>
+					dataset &&
+					dataset.format === NyxDatasetFormat.JSONL &&
+					!dataset.path.trim().toLowerCase().endsWith('.jsonl')
+			);
+			if (invalidJsonl) {
+				throw new Error(
+					`Dataset "${invalidJsonl.name}" is marked as JSONL but points to "${invalidJsonl.path}" (not a .jsonl file). Remove it and re-register with the full .jsonl file path.`
+				);
+			}
 
 			previewBusy = true;
 			const preview = await previewNyxTraining({
