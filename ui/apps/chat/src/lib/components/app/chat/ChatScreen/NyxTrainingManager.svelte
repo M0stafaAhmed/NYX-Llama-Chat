@@ -65,6 +65,10 @@
 
 	function addDataset(): void {
 		try {
+			const trimmedPath = datasetPath.trim();
+			if (datasetFormat === NyxDatasetFormat.JSONL && !trimmedPath.toLowerCase().endsWith('.jsonl')) {
+				throw new Error('JSONL datasets require a .jsonl file path, not a directory.');
+			}
 			const timestamp = new Date().toISOString();
 			const parsedRecordCount = datasetRecordCount == null ? null : Number(datasetRecordCount);
 			const dataset: NyxTrainingDataset = {
@@ -73,7 +77,7 @@
 				format: datasetFormat,
 				id: crypto.randomUUID(),
 				name: datasetName.trim(),
-				path: datasetPath.trim(),
+				path: trimmedPath,
 				recordCount: parsedRecordCount,
 				status: NyxTrainingResourceStatus.CONFIGURED,
 				updatedAt: timestamp
