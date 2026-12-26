@@ -60,18 +60,21 @@ def classify_checkpoint(metrics):
 
 def recorded_catalog_hash(metrics):
     if not isinstance(metrics, dict):
-        return None
+        return None, None
+    dataset = metrics.get("dataset")
+    if isinstance(dataset, dict) and isinstance(dataset.get("method_set_hash"), str):
+        return dataset["method_set_hash"], "method_set_hash"
     hashes = metrics.get("data_hashes")
     if not isinstance(hashes, dict):
-        return None
+        return None, None
     if isinstance(hashes.get("methods.json"), str):
-        return hashes["methods.json"]
+        return hashes["methods.json"], "file_sha256"
     bundles = hashes.get("bundles")
     if isinstance(bundles, dict):
         for files in bundles.values():
             if isinstance(files, dict) and isinstance(files.get("methods.json"), str):
-                return files["methods.json"]
-    return None
+                return files["methods.json"], "file_sha256"
+    return None, None
 
 
 def training_evaluation(metrics):
@@ -194,12 +197,13 @@ def main():
     metrics_path = checkpoint / "metrics.json"
     metrics = read_json_file(metrics_path) if metrics_path.is_file() else None
     classification = classify_checkpoint(metrics)
-    recorded = recorded_catalog_hash(metrics)
+    recorded, hash_kind = recorded_catalog_hash(metrics)
     methods, catalog_file_hash, catalog_path = load_catalog(args, root)
     computed = method_set_hash(methods) if methods is not None else None
+    current_for_compare = catalog_file_hash if hash_kind == "file_sha256" else computed
 
     diagnostics = []
-    if computed is None:
+    if current_for_compare is None:
         diagnostics.append(
             {
                 "code": "method_catalog_unknown",
@@ -210,11 +214,12 @@ def main():
         )
         catalog_status = UNKNOWN
     else:
-        catalog_status = compare(recorded, computed)
+        catalog_status = compare(recorded, current_for_compare)
         detail = {
             "status": catalog_status,
+            "hash_kind": hash_kind,
             "recorded": recorded,
-            "current": computed,
+            "current": current_for_compare,
             "catalog": catalog_path,
             "catalog_file_sha256": catalog_file_hash,
         }
@@ -270,13 +275,18 @@ def main():
             hashes = normalized.get("data_hashes")
             expected = getattr(module, "METHODS_SHA", None)
             if isinstance(hashes, dict) and expected:
-                current = recorded_catalog_hash(normalized)
-                if current != expected and computed is not None:
+                current_file_hash = hashes.get("methods.json")
+                if current_file_hash is None and isinstance(hashes.get("bundles"), dict):
+                    for files in hashes["bundles"].values():
+                        if isinstance(files, dict) and isinstance(files.get("methods.json"), str):
+                            current_file_hash = files["methods.json"]
+                            break
+                if current_file_hash != expected and computed is not None:
                     hashes["methods.json"] = expected
                     shims.append(
                         {
                             "field": "data_hashes.methods.json",
-                            "recorded": current,
+                            "recorded": current_file_hash,
                             "supplied": expected,
                             "computed_catalog_hash": computed,
                             "persisted": False,
@@ -320,10 +330,15 @@ def main():
     if isinstance(report, dict):
         report["contract"] = {
             "checkpoint": classification,
+            "evaluator": {
+                "path": str(args.evaluator.resolve()),
+                "sha256": hashlib.sha256(args.evaluator.resolve().read_bytes()).hexdigest(),
+            },
             "catalog": {
                 "status": catalog_status,
+                "hash_kind": hash_kind,
                 "recorded": recorded,
-                "current": computed,
+                "current": current_for_compare,
                 "catalog": catalog_path,
             },
             "training_evaluation": training_evaluation(metrics),

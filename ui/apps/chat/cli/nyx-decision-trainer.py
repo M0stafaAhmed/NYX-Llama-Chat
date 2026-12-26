@@ -165,6 +165,39 @@ def validate_evaluation_partitions(dataset, allow_unevaluated):
     return "full", []
 
 
+def evaluation_fingerprint(dataset, evaluation_parts, catalog_hash):
+    """Hash of the frozen evaluation example IDs, query/document text, pairs, and catalog."""
+
+    items = []
+    for part_name in sorted(evaluation_parts):
+        part = dataset.partitions.get(part_name)
+        if not part:
+            continue
+        for ex in part.examples:
+            pairs = [
+                [
+                    method,
+                    dataset.methods[method].content or dataset.methods[method].label,
+                    1 if field == "required" else 0,
+                ]
+                for field in ("required", "irrelevant")
+                for method in getattr(ex, field)
+                if method in dataset.methods
+            ]
+            items.append({"partition": part_name, "task_id": ex.task_id, "task": ex.task, "pairs": pairs})
+    payload = json.dumps({"catalog": catalog_hash, "examples": items}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def parent_weight_hashes(base):
+    """Return SHA-256 digests of parent *.safetensors files, or 'unknown' if none exist."""
+
+    weights = sorted(base.glob("*.safetensors"))
+    if not weights:
+        return "unknown"
+    return {p.name: digest(p) for p in weights}
+
+
 def evaluate_partitions(dataset, evaluation_parts, evaluate_fn):
     """Evaluate all named partitions, passing each partition's unscorable examples."""
 
@@ -529,6 +562,32 @@ def main():
         "model_source_metadata": (
             {"metrics.json": digest(base_metrics)} if base_metrics.is_file() else None
         ),
+        "provenance": {
+            "trainer_path": str(Path(__file__).resolve()),
+            "trainer_sha256": digest(Path(__file__).resolve()),
+            "parent_checkpoint": {
+                "path": str(base),
+                "metrics_sha256": digest(base_metrics) if base_metrics.is_file() else None,
+                "weight_hashes": parent_weight_hashes(base),
+            },
+            "selection_policy": {
+                "version": "unknown",
+                "threshold": "unknown",
+                "max_domains": "unknown",
+                "max_methods": "unknown",
+            },
+            "evaluation_fingerprint": evaluation_fingerprint(
+                dataset,
+                evaluation_parts,
+                method_set_hash(
+                    {
+                        method_id: reference.content or reference.label
+                        for method_id, reference in dataset.methods.items()
+                    }
+                ),
+            ),
+            "historical_exposure": "unverified",
+        },
         "config": {
             "model": str(base),
             "output": str(destination),

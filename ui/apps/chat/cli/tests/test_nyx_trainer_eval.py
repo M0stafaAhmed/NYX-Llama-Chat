@@ -390,6 +390,69 @@ class Phase5(unittest.TestCase):
             (directory / "metrics.json").write_text(json.dumps(metrics), encoding="utf-8")
         return directory
 
+    def test_evaluator_compares_method_set_hash_without_false_drift(self):
+        import hashlib
+        import importlib.util
+        from nyx_dataset.diagnostics import method_set_hash
+
+        spec = importlib.util.spec_from_file_location(
+            "nyx_eval", Path(__file__).resolve().parents[1] / "nyx-cognitive-evaluate.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        expected = method_set_hash(fixtures.METHODS)
+        recorded, kind = mod.recorded_catalog_hash({
+            "dataset": {"method_set_hash": expected},
+            "data_hashes": {"methods.json": "raw-file-hash-different"},
+        })
+        self.assertEqual((recorded, kind), (expected, "method_set_hash"))
+        legacy, legacy_kind = mod.recorded_catalog_hash({
+            "data_hashes": {"methods.json": "raw-file-hash-only"},
+        })
+        self.assertEqual((legacy, legacy_kind), ("raw-file-hash-only", "file_sha256"))
+        none_hash, none_kind = mod.recorded_catalog_hash({})
+        self.assertEqual((none_hash, none_kind), (None, None))
+
+        ckpt = self.checkpoint(
+            "with-set-hash",
+            {
+                "config": {"max_length": 256},
+                "dataset": {"method_set_hash": expected},
+                "data_hashes": {"methods.json": "e" * 64},
+            },
+        )
+        res = self.evaluate(ckpt)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        report = json.loads(res.stdout)
+        self.assertEqual(report["contract"]["catalog"]["status"], "match")
+        self.assertEqual(report["contract"]["shims"], [])
+
+    def test_wp04_provenance_fingerprint_and_weight_hashes(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("nyx_trainer", TRAINER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        r1 = fixtures.jsonl_row("e-1", required=["M-01"], partition="holdout")
+        r1["request"] = "query one"
+        r2 = fixtures.jsonl_row("e-1", required=["M-01"], partition="holdout")
+        r2["request"] = "query two"
+        p1 = fixtures.write_jsonl(self.root / "d1.jsonl", [r1])
+        p2 = fixtures.write_jsonl(self.root / "d2.jsonl", [r2])
+        d1 = load_sources([p1], canonical_methods={"M-01": "Method 1"})
+        d2 = load_sources([p2], canonical_methods={"M-01": "Method 1"})
+        fp1 = mod.evaluation_fingerprint(d1, ["holdout"], "cat-1")
+        fp2 = mod.evaluation_fingerprint(d2, ["holdout"], "cat-1")
+        self.assertNotEqual(fp1, fp2)
+
+        empty_dir = self.root / "empty_ckpt"
+        empty_dir.mkdir()
+        self.assertEqual(mod.parent_weight_hashes(empty_dir), "unknown")
+        (empty_dir / "model.safetensors").write_bytes(b"abc")
+        hashes = mod.parent_weight_hashes(empty_dir)
+        self.assertIn("model.safetensors", hashes)
+
     def legacy_metrics(self):
         return {
             "status": "EXPERIMENTAL_NOT_PROMOTED",
