@@ -13,8 +13,6 @@
 import {
 	createHarness,
 	exceedsMediaBudget,
-	readOutputResult,
-	isOutputPage,
 	type InferenceClient,
 	type InferenceEvent,
 	type Message,
@@ -455,7 +453,7 @@ class AgenticStore {
 			const args = this.parseToolArguments(toolCall.function.arguments);
 			const cwd = conversationsStore.activeConversation?.cwd;
 
-			// the first update creates the result message, so the output shows live
+			// Reserve the message, but publish no partial shell output before the size check.
 			context.update('');
 
 			let accumulated = '';
@@ -464,13 +462,11 @@ class AgenticStore {
 			for await (const ev of ToolsService.streamTool(toolName, args, signal, cwd)) {
 				if (ev.chunk !== null) {
 					accumulated += ev.chunk;
-					context.update(accumulated);
 				}
 
 				if (ev.done) {
 					if (ev.error) {
 						accumulated = accumulated ? `${accumulated}\nError: ${ev.error}` : `Error: ${ev.error}`;
-						context.update(accumulated);
 						isError = true;
 					}
 
@@ -485,10 +481,6 @@ class AgenticStore {
 			const args = this.parseToolArguments(toolCall.function.arguments);
 			const cwd = conversationsStore.activeConversation?.cwd;
 
-			if (toolName === BuiltInTool.SERVER_READ_FILE) {
-				const page = await readOutputResult(args);
-				if (page !== undefined) return page;
-			}
 			return ToolsService.executeTool(toolName, args, signal, cwd);
 		}
 
@@ -798,7 +790,6 @@ class AgenticStore {
 		}
 
 		const durationMs = performance.now() - toolStartTime;
-		if (isOutputPage(execution)) return Object.assign(execution, { durationMs });
 		const { attachments, cleanedResult } = this.extractBase64Attachments(execution.content);
 
 		return {

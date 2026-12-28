@@ -13,8 +13,6 @@
 	import ToolCallElapsed from './ToolCallElapsed.svelte';
 	import {
 		formatToolCallLine,
-		outputFile,
-		outputReference,
 		isToolCallRunning,
 		type ToolCallDescription
 	} from '@ggml-org/llama-harness';
@@ -122,22 +120,6 @@
 			toolCallShownArg(settingsStore.config, section.toolName)
 		)
 	);
-	const spill = $derived(outputReference(section.toolResult));
-	let downloadError = $state(false);
-
-	async function downloadOutput(ref: string) {
-		downloadError = false;
-		try {
-			const file = await outputFile(ref);
-			const link = document.createElement('a');
-			link.href = URL.createObjectURL(file);
-			link.download = file.name;
-			setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-			link.click();
-		} catch {
-			downloadError = true;
-		}
-	}
 </script>
 
 <CollapsibleContentBlock
@@ -182,14 +164,6 @@
 		{/if}
 	{/snippet}
 
-	{#if spill}
-		<button type="button" class="text-sm underline" onclick={() => downloadOutput(spill!)}>
-			Download full output
-		</button>
-		{#if downloadError}
-			<span role="alert">Output expired or unavailable in this browser.</span>
-		{/if}
-	{/if}
 	{@render children(meta, {
 		isCodeStreaming,
 		isInterrupted,
