@@ -1,3 +1,4 @@
+import { boundOutput } from "./output.js";
 import { isAbortError } from "./abort.js";
 import type {
   DoneReason,
@@ -350,6 +351,11 @@ async function* run(
         return;
       }
 
+      result = { ...result, content: await boundOutput(result.content) };
+      if (signal?.aborted) {
+        yield done("aborted");
+        return;
+      }
       yield { result, skipped: false, toolCall, type: "tool_result" };
 
       history.push({
