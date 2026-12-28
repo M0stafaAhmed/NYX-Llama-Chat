@@ -12,7 +12,9 @@
 
 import {
 	createHarness,
-	readOutputPage,
+	exceedsMediaBudget,
+	readOutputResult,
+	isOutputPage,
 	type InferenceClient,
 	type InferenceEvent,
 	type Message,
@@ -484,8 +486,8 @@ class AgenticStore {
 			const cwd = conversationsStore.activeConversation?.cwd;
 
 			if (toolName === BuiltInTool.SERVER_READ_FILE) {
-				const page = await readOutputPage(args);
-				if (page !== undefined) return { content: page, isError: false };
+				const page = await readOutputResult(args);
+				if (page !== undefined) return page;
 			}
 			return ToolsService.executeTool(toolName, args, signal, cwd);
 		}
@@ -796,6 +798,7 @@ class AgenticStore {
 		}
 
 		const durationMs = performance.now() - toolStartTime;
+		if (isOutputPage(execution)) return Object.assign(execution, { durationMs });
 		const { attachments, cleanedResult } = this.extractBase64Attachments(execution.content);
 
 		return {
@@ -803,7 +806,7 @@ class AgenticStore {
 			details: attachments,
 			durationMs,
 			isError: execution.isError,
-			parts: await toolResultMediaParts(
+			parts: exceedsMediaBudget(attachments) ? [] : await toolResultMediaParts(
 				attachments,
 				{
 					audio: modelsStore.props.modelSupportsAudio(effectiveModel),

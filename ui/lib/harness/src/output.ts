@@ -21,6 +21,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
+import type { ToolResult } from "./types.js";
+
 const utf8 = new TextEncoder();
 const budget = 16 * 1024;
 const head = 4096;
@@ -72,7 +74,12 @@ export async function readOutputPage(args: Record<string, unknown>): Promise<str
   if (typeof args.path !== "string") return;
   const path = args.path.startsWith(legacy) ? prefix + args.path.slice(legacy.length) : args.path;
   if (!path.startsWith(prefix)) return;
-  const [ref, offsetText = "0", extra] = path.split("#offset=");
+  const [query, offsetText = "0", extra] = path.split("#offset=");
+  const [ref, search, invalid] = query.split("#grep=");
+  if (invalid !== undefined || (search !== undefined && (!search || search.length > 512 || /[\s#]/.test(search)))) {
+    throw Error("Use #grep= followed by a URL-encoded literal (max 512 characters)");
+  }
+  const needle = search && decodeURIComponent(search);
   const offset = Number(offsetText);
   const start = Number(args.start_line ?? 1);
   const end = Number(args.end_line ?? Number.MAX_SAFE_INTEGER);
@@ -80,17 +87,38 @@ export async function readOutputPage(args: Record<string, unknown>): Promise<str
       || start < 1 || end < start) throw Error("Invalid NYX output range");
   const file = await outputFile(ref);
   const lines = (await file.text()).split("\n").slice(start - 1, end);
-  const selected = args.append_loc === true ? lines.map((line, i) => (start + i) + "→" + line).join("\n") : lines.join("\n");
-  let index = 0;
-  let page = "";
-  for (const char of selected) {
-    if (index++ < offset) continue;
-    if (index > offset + 1800) {
-      return page + "\n[Next read_file path: " + ref + "#offset=" + (offset + 1800) + " (keep the same line range)]";
-    }
-    page += char;
+  const selected = lines.flatMap((line, i) => {
+    if (needle && !line.includes(needle)) return [];
+    return [args.append_loc === true ? (start + i) + "→" + line : line];
+  }).join("\n");
+
+  // Keep legacy code-point offsets. Reserve the continuation inside the byte cap.
+  let skip = 0;
+  for (let n = 0; n < offset && skip < selected.length; n++) {
+    skip += selected.codePointAt(skip)! > 0xffff ? 2 : 1;
   }
-  return page;
+  const remaining = selected.slice(skip);
+  const bytes = utf8.encode(remaining.slice(0, budget + 1));
+  if (bytes.length <= budget) return remaining;
+  const next = (n: number) => "\n[Next read_file path: " + query + "#offset=" + n + " (keep range and append_loc)]";
+  let cut = budget - utf8.encode(next(offset + budget)).length;
+  while ((bytes[cut] & 192) === 128) cut--;
+  const page = new TextDecoder("utf-8", {ignoreBOM:true}).decode(bytes.subarray(0, cut));
+  return page + next(offset + Array.from(page).length);
+}
+
+// A page was already bounded by the reader. Preserve long lines and repeats
+// without trusting a path or a model-supplied flag to disable output limits.
+const pages = new WeakSet<object>();
+export async function readOutputResult(args: Record<string, unknown>) {
+  const content = await readOutputPage(args);
+  if (content === undefined) return;
+  const result = { content, isError: false };
+  pages.add(result);
+  return result;
+}
+export function isOutputPage(result: object) {
+  return pages.has(result);
 }
 
 async function save(text: string): Promise<string> {
@@ -126,7 +154,15 @@ async function save(text: string): Promise<string> {
   return prefix + name;
 }
 
-function compact(text: string): string {
+function compact(text: string) {
+  // Track synthetic markers so the count reflects source bytes actually lost.
+  let position = 0;
+  const markers: [number, number][] = [];
+  function marker(value: string) {
+    const start = position;
+    position += utf8.encode(value).length;
+    markers.push([start, position]);
+  }
   const lines = text.split("\n");
   const out: string[] = [];
   for (let i = 0; i < lines.length;) {
@@ -140,15 +176,30 @@ function compact(text: string): string {
     for (let n = 0; n < 2000 && end < line.length; n++) {
       end += line.codePointAt(end)! > 0xffff ? 2 : 1;
     }
-    const short = end < line.length ? line.slice(0, end) + " …" : line;
+    const prefix = line.slice(0, end);
+    const short = end < line.length ? prefix + " …" : prefix;
+    const record = () => {
+      if (out.length) position++;
+      position += utf8.encode(prefix).length;
+      if (short !== prefix) marker(" …");
+    };
+    record();
     out.push(short);
-    if (duplicates === 1) out.push(short);
-    if (duplicates >= 2) out.push("  [" + duplicates + " repeated lines]");
+    if (duplicates === 1) { record(); out.push(short); }
+    if (duplicates >= 2) {
+      const label = "  [" + duplicates + " repeated lines]";
+      marker("\n" + label);
+      out.push(label);
+    }
   }
-  return out.join("\n");
+  return { body: out.join("\n"), markers };
 }
 
 export async function boundOutput(raw: string, spill: typeof save | null = save): Promise<string> {
+  return limitText(raw, spill, budget);
+}
+
+async function limitText(raw: string, spill: typeof save | null, limit: number): Promise<string> {
   const clean = raw.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][AB012]|[=>78])/g, "");
   const size = utf8.encode(clean).length;
   let notice = "";
@@ -157,23 +208,58 @@ export async function boundOutput(raw: string, spill: typeof save | null = save)
       const location = await spill(clean);
       notice = "\nFull cleaned output saved in " + location +
         "\nUse read_file on this path within 24 hours." +
-        (location.startsWith(prefix) ? " Follow #offset= links for subsequent pages." : " Set start_line and end_line to page.");
+        (location.startsWith(prefix) ? " Append #grep=URL_ENCODED_LITERAL to filter lines, or #offset=N to jump by characters. Follow page links." : " Set start_line and end_line to page.");
     } catch {
       notice = "\nCould not save full output. " + advice;
     }
   }
-  const body = compact(clean);
+  const {body, markers} = compact(clean);
   const bytes = utf8.encode(body);
-  if (bytes.length + utf8.encode(notice).length <= budget) return body + notice;
+  const markerBytes = markers.reduce((n, [a,b]) => n + b - a, 0);
+  const compactLoss = size - bytes.length + markerBytes;
+  const summary = compactLoss ? "\n[" + compactLoss + " bytes elided during compaction]" : "";
+  if (bytes.length + utf8.encode(summary + notice).length <= limit) return body + summary + notice;
 
-  const warning = "[Output truncated from " + size + " bytes. " + advice + "]\n";
+  const warning = (lost: number) => "[Output truncated from " + size + " bytes; " + lost + " bytes elided. " + advice + "]\n";
   const gap = "\n… omitted …\n";
   if (utf8.encode(notice).length > 1024) notice = "\nArtifact path too long to display.";
-  const tail = budget - head - utf8.encode(warning + gap + notice).length;
+  const tail = limit - head - utf8.encode(warning(size) + gap + notice).length;
   let left = head;
   let right = bytes.length - tail;
   while ((bytes[left] & 192) === 128) left--;
   while ((bytes[right] & 192) === 128) right++;
+  let lost = size - left - (bytes.length - right);
+  for (const [a,b] of markers) {
+    lost += Math.max(0, Math.min(left,b) - a) + Math.max(0, b - Math.max(right,a));
+  }
   const decode = new TextDecoder("utf-8", { ignoreBOM: true });
-  return warning + decode.decode(bytes.subarray(0, left)) + gap + decode.decode(bytes.subarray(right)) + notice;
+  return warning(lost) + decode.decode(bytes.subarray(0, left)) + gap + decode.decode(bytes.subarray(right)) + notice;
+}
+
+// Charge both model parts and persisted attachment arrays. Keep media intact
+// or omit it as a batch so the two views never disagree about which survived.
+function mediaSize(value: unknown) {
+  if (!Array.isArray(value) || !value.length) return 0;
+  let size = 1;
+  for (const item of value) {
+    size += utf8.encode(JSON.stringify(item)).length + 1;
+    if (size > budget) break;
+  }
+  return size;
+}
+
+export function exceedsMediaBudget(details: unknown) {
+  return mediaSize(details) > budget / 2;
+}
+
+export async function boundResult(result: ToolResult): Promise<ToolResult> {
+  const media = mediaSize(result.parts) + mediaSize(result.details);
+  if (!media && isOutputPage(result) && utf8.encode(result.content).length <= budget) return result;
+  if (media > budget / 2) {
+    const raw = result.content.replace(/\[Attachment saved: [^\n]*?\]/g, "[Attachment omitted]");
+    const warning = "[Media omitted: attachments exceed the 8192-byte combined allowance.]\n";
+    return { ...result, parts: undefined, details: Array.isArray(result.details) ? [] : result.details,
+      content: warning + await limitText(raw, save, budget - utf8.encode(warning).length) };
+  }
+  return { ...result, content: await limitText(result.content, save, budget - media) };
 }

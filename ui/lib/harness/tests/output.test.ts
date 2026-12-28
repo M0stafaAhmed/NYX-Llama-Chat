@@ -1,6 +1,6 @@
 import { test, expect, vi, afterEach } from "vitest";
 import { readFile, unlink } from "node:fs/promises";
-import { boundOutput } from "../src/output.js";
+import { boundOutput, boundResult, readOutputResult } from "../src/output.js";
 import { createHarness } from "../src/harness.js";
 import type { Tool, Message } from "../src/types.js";
 
@@ -35,8 +35,8 @@ test("abort leaves only a bounded, ANSI-free persisted update", async () => {
 
 test("OSC, charset, keypad, CSI and Unicode lines", async () => {
   expect(await boundOutput("\x1b]0;title\x07\x1b]8;;url\x1b\\a\x1b]8;;\x1b\\\x1b(B\x1b)0\x1b=\x1b>\x1b[0m")).toBe("a");
-  expect(await boundOutput("a\na\na\nb\nb")).toBe("a\n  [2 repeated lines]\nb\nb");
-  expect(await boundOutput("😀".repeat(2001))).toBe("😀".repeat(2000) + " …");
+  expect(await boundOutput("a\na\na\nb\nb")).toBe("a\n  [2 repeated lines]\nb\nb\n[4 bytes elided during compaction]");
+  expect(await boundOutput("😀".repeat(2001))).toBe("😀".repeat(2000) + " …\n[4 bytes elided during compaction]");
 });
 
 test("spill threshold counts cleaned UTF-8 bytes before shortening", async () => {
@@ -70,7 +70,7 @@ test("result event and next inference share the same text and media", async () =
     if (event.type === "tool_result") emitted = event.result.content;
   }
   expect(seen!).toEqual([{text:emitted,type:"text"},part]);
-  expect(Buffer.byteLength(emitted)).toBeLessThanOrEqual(16384);
+  expect(Buffer.byteLength(emitted) + Buffer.byteLength(JSON.stringify([part]))).toBeLessThanOrEqual(16384);
   const path = emitted.split("Full cleaned output saved in ")[1].split("\n")[0];
   try { expect(await readFile(path, "utf8")).toBe(large); }
   finally { await unlink(path); }
@@ -103,9 +103,84 @@ test("browser spills page through long lines, reject traversal and expire only N
   await expect(readOutputPage({path:"nyx-output://../secret"})).rejects.toThrow();
   expect(await readOutputPage({path: ref, start_line: 3, append_loc: true})).toBe("3→last");
   const page = await readOutputPage({path: ref, start_line: 2, end_line: 2});
-  expect(page).toContain(ref + "#offset=1800");
+  expect(Buffer.byteLength(page!)).toBeGreaterThan(16000);
+  expect(Buffer.byteLength(page!)).toBeLessThanOrEqual(16384);
+  expect(await readOutputPage({path:ref+"#grep=last", append_loc:true})).toBe("3→last");
   expect(await readOutputPage({path: ref + "#offset=19800", start_line: 2, end_line: 2})).toBe("😀".repeat(200));
+  const range = {path:ref, start_line:2, end_line:2};
+  let restored = "";
+  for (let reads = 0; reads < 5; reads++) {
+    const raw = await readOutputResult(range);
+    const result = await boundResult(raw!);
+    expect(Buffer.byteLength(result.content)).toBeLessThanOrEqual(16384);
+    const [chunk, next] = result.content.split("\n[Next read_file path: ");
+    restored += chunk;
+    if (!next) break;
+    range.path = next.split(" ")[0];
+  }
+  expect(restored === "😀".repeat(20000)).toBe(true);
+  expect(await readOutputPage({path:ref,start_line:2,end_line:2})).toContain("#offset=");
+  await expect(readOutputPage({path:ref+"#offset=-1"})).rejects.toThrow();
+  const megabyte = "x".repeat(1048570) + "\nFOUND";
+  const megRef = outputReference(await boundOutput(megabyte))!;
+  expect(await readOutputPage({path:megRef+"#grep=FOUND"})).toBe("FOUND");
+  expect(await readOutputPage({path:megRef,start_line:2,end_line:2})).toBe("FOUND");
+  let path = megRef;
+  let count = 0;
+  let recovered = "";
+  while (path && count < 66) {
+    const page = await boundResult((await readOutputResult({path}))!);
+    const [payload, link] = page.content.split("\n[Next read_file path: ");
+    expect(Buffer.byteLength(page.content)).toBeLessThanOrEqual(16384);
+    recovered += payload;
+    path = link?.split(" ")[0];
+    count++;
+  }
+  expect(count).toBe(65);
+  expect(recovered === megabyte).toBe(true);
+  files.delete((await outputFile(megRef)).name);
   files.set((await outputFile(ref)).name, old);
   await expect(outputFile(ref)).rejects.toThrow("expired");
   expect(files.size).toBe(1);
+});
+
+test("elided byte count excludes the warning, gap and UTF-8 boundary padding", async () => {
+  const result = await boundOutput(large, null);
+  const retained = result.slice(result.indexOf("\n")+1).replace("\n… omitted …\n", "");
+  expect(result).toContain((Buffer.byteLength(large)-Buffer.byteLength(retained)) + " bytes elided");
+});
+
+test("large media cannot escape into event details or model history", async () => {
+  let next = "";
+  const url = "data:image/png;base64," + "a".repeat(100000);
+  const harness = createHarness({async *stream({messages}) {
+    if (!messages.length) yield {type:"tool_calls", toolCalls:[{function:{name:"fixture", arguments:"{}"}}]};
+    else next = JSON.stringify(messages.at(-1));
+  }});
+  const tool: Tool = {definition:{type:"function",function:{name:"fixture"}}, execute:async () => ({
+    content:"[Attachment saved: image]", details:[{base64Url:url}],
+    parts:[{type:"image_url", image_url:{url}}]
+  })};
+  for await (const event of harness.run([], [tool])) {
+    if (event.type === "tool_result") {
+      expect(JSON.stringify(event.result).length).toBeLessThan(16384);
+      expect(event.result.content).toContain("omitted");
+      expect(event.result.content).not.toContain("Attachment saved");
+    }
+  }
+  expect(next).toContain("omitted");
+  expect(next.length).toBeLessThan(16384);
+});
+
+test("many small audio parts or persisted extras cannot evade the aggregate cap", async () => {
+  const part = {type:"input_audio" as const, input_audio:{data:"a".repeat(2048),format:"wav" as const}};
+  const audio = await boundResult({content:"audio", parts:Array(10).fill(part)});
+  expect(audio.parts).toBeUndefined();
+  const extras = await boundResult({content:"extras",details:[{base64Url:"a".repeat(20000)}]});
+  expect(extras.details).toEqual([]);
+});
+
+test("multibyte line clipping counts bytes even with no head-tail cut", async () => {
+  const result = await boundOutput("😀".repeat(250000), null);
+  expect(result).toContain("992000 bytes elided");
 });

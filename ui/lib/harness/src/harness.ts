@@ -1,4 +1,4 @@
-import { boundOutput } from "./output.js";
+import { boundOutput, boundResult } from "./output.js";
 import { isAbortError } from "./abort.js";
 import type {
   DoneReason,
@@ -351,7 +351,7 @@ async function* run(
         return;
       }
 
-      result = { ...result, content: await boundOutput(result.content) };
+      result = await boundResult(result);
       if (signal?.aborted) {
         yield done("aborted");
         return;
