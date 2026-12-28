@@ -308,7 +308,7 @@ async function* run(
             const updated = pendingUpdate;
 
             pendingUpdate = undefined;
-            yield { content: updated, toolCall, type: "tool_update" };
+            yield { content: await boundOutput(updated, null), toolCall, type: "tool_update" };
           } else if (settled) {
             break;
           } else {

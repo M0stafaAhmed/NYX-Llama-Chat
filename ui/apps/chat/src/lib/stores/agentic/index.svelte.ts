@@ -12,6 +12,7 @@
 
 import {
 	createHarness,
+	readOutputPage,
 	type InferenceClient,
 	type InferenceEvent,
 	type Message,
@@ -482,6 +483,10 @@ class AgenticStore {
 			const args = this.parseToolArguments(toolCall.function.arguments);
 			const cwd = conversationsStore.activeConversation?.cwd;
 
+			if (toolName === BuiltInTool.SERVER_READ_FILE) {
+				const page = await readOutputPage(args);
+				if (page !== undefined) return { content: page, isError: false };
+			}
 			return ToolsService.executeTool(toolName, args, signal, cwd);
 		}
 

@@ -25,18 +25,95 @@ const utf8 = new TextEncoder();
 const budget = 16 * 1024;
 const head = 4096;
 
+const lifetime = 24 * 60 * 60 * 1000;
+const namePattern = /^nyx-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.txt$/;
+const prefix = "nyx-output://";
+const legacy = "browser OPFS /nyx-output/";
+const advice = "Narrow the original command with grep, head or tail. For files use read_file with start_line and end_line (1-based).";
+
+async function directory() {
+  return (await navigator.storage.getDirectory()).getDirectoryHandle("nyx-output", { create: true });
+}
+
+// Sweep only generated names. A stale or inaccessible entry must not block another spill.
+async function sweep(dir: FileSystemDirectoryHandle) {
+  for await (const name of dir.keys()) {
+    if (!namePattern.test(name)) continue;
+    try {
+      const file = await (await dir.getFileHandle(name)).getFile();
+      if (Date.now() - file.lastModified >= lifetime) await dir.removeEntry(name);
+    } catch { /* another tab may have removed it */ }
+  }
+}
+
+export function outputReference(text?: string): string | undefined {
+  const line = text?.split("\n").reverse().find(line => line.startsWith("Full cleaned output saved in "));
+  const ref = line?.slice("Full cleaned output saved in ".length);
+  if (!ref) return;
+  const name = ref.startsWith(legacy) ? ref.slice(legacy.length) : ref.startsWith(prefix) ? ref.slice(prefix.length) : "";
+  if (namePattern.test(name)) return prefix + name;
+}
+
+export async function outputFile(ref: string) {
+  const name = ref.slice(prefix.length);
+  if (!ref.startsWith(prefix) || !namePattern.test(name)) throw Error("Invalid NYX output reference");
+  const dir = await directory();
+  const file = await (await dir.getFileHandle(name)).getFile();
+  if (Date.now() - file.lastModified >= lifetime) {
+    await dir.removeEntry(name);
+    throw Error("NYX output expired");
+  }
+  return file;
+}
+
+// Called by the app only after normal read_file permission checks.
+// Offsets count Unicode code points within the selected line range.
+export async function readOutputPage(args: Record<string, unknown>): Promise<string | undefined> {
+  if (typeof args.path !== "string") return;
+  const path = args.path.startsWith(legacy) ? prefix + args.path.slice(legacy.length) : args.path;
+  if (!path.startsWith(prefix)) return;
+  const [ref, offsetText = "0", extra] = path.split("#offset=");
+  const offset = Number(offsetText);
+  const start = Number(args.start_line ?? 1);
+  const end = Number(args.end_line ?? Number.MAX_SAFE_INTEGER);
+  if (extra !== undefined || !/^\d+$/.test(offsetText) || ![offset, start, end].every(Number.isSafeInteger)
+      || start < 1 || end < start) throw Error("Invalid NYX output range");
+  const file = await outputFile(ref);
+  const lines = (await file.text()).split("\n").slice(start - 1, end);
+  const selected = args.append_loc === true ? lines.map((line, i) => (start + i) + "→" + line).join("\n") : lines.join("\n");
+  let index = 0;
+  let page = "";
+  for (const char of selected) {
+    if (index++ < offset) continue;
+    if (index > offset + 1800) {
+      return page + "\n[Next read_file path: " + ref + "#offset=" + (offset + 1800) + " (keep the same line range)]";
+    }
+    page += char;
+  }
+  return page;
+}
+
 async function save(text: string): Promise<string> {
   const name = "nyx-" + crypto.randomUUID() + ".txt";
   if (typeof window === "undefined" && typeof process !== "undefined" && process.versions?.node) {
     const fs = await import("node:fs/promises");
     const path = await import("node:path");
     const os = await import("node:os");
-    const file = path.join(os.tmpdir(), name);
+    const dir = os.tmpdir();
+    for (const entry of await fs.readdir(dir)) {
+      if (!namePattern.test(entry)) continue;
+      const stale = path.join(dir, entry);
+      try {
+        const stat = await fs.lstat(stale);
+        if (stat.isFile() && Date.now() - stat.mtimeMs >= lifetime) await fs.unlink(stale);
+      } catch { /* another process may have removed it */ }
+    }
+    const file = path.join(dir, name);
     await fs.writeFile(file, text, { flag: "wx", mode: 0o600 });
     return file;
   }
-  const root = await navigator.storage.getDirectory();
-  const dir = await root.getDirectoryHandle("nyx-output", { create: true });
+  const dir = await directory();
+  await sweep(dir);
   const file = await dir.getFileHandle(name, { create: true });
   const writer = await file.createWritable();
   try {
@@ -46,7 +123,7 @@ async function save(text: string): Promise<string> {
     await dir.removeEntry(name).catch(() => {});
     throw error;
   }
-  return "browser OPFS /nyx-output/" + name;
+  return prefix + name;
 }
 
 function compact(text: string): string {
@@ -71,23 +148,25 @@ function compact(text: string): string {
   return out.join("\n");
 }
 
-export async function boundOutput(raw: string, spill = save): Promise<string> {
+export async function boundOutput(raw: string, spill: typeof save | null = save): Promise<string> {
   const clean = raw.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()][AB012]|[=>78])/g, "");
   const size = utf8.encode(clean).length;
   let notice = "";
-  if (size >= 65536) {
+  if (spill && size >= 65536) {
     try {
       const location = await spill(clean);
-      notice = "\nFull cleaned output saved in " + location;
+      notice = "\nFull cleaned output saved in " + location +
+        "\nUse read_file on this path within 24 hours." +
+        (location.startsWith(prefix) ? " Follow #offset= links for subsequent pages." : " Set start_line and end_line to page.");
     } catch {
-      notice = "\nCould not save full output. Retry with a narrower query.";
+      notice = "\nCould not save full output. " + advice;
     }
   }
   const body = compact(clean);
   const bytes = utf8.encode(body);
   if (bytes.length + utf8.encode(notice).length <= budget) return body + notice;
 
-  const warning = "[Output truncated from " + size + " bytes. Narrow the query or request specific lines.]\n";
+  const warning = "[Output truncated from " + size + " bytes. " + advice + "]\n";
   const gap = "\n… omitted …\n";
   if (utf8.encode(notice).length > 1024) notice = "\nArtifact path too long to display.";
   const tail = budget - head - utf8.encode(warning + gap + notice).length;
